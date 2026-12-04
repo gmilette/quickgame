@@ -4,19 +4,19 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class GameType(val id: String) {
+enum class GameType(val id: String, val legacyIds: List<String> = emptyList()) {
     @SerialName("tictactoe") TIC_TAC_TOE("tictactoe"),
     @SerialName("rps") ROCK_PAPER_SCISSORS("rps"),
     @SerialName("miniRpg") MINI_RPG("miniRpg"),
-    @SerialName("hexstead") HEXSTEAD("hexstead"),
+    @SerialName("homestead") HOMESTEAD("homestead", legacyIds = listOf("hexstead")),
     @SerialName("riskLite") RISK_LITE("riskLite"),
     @SerialName("quickWw2") QUICK_WW2("quickWw2"),
     @SerialName("spiceRoad") SPICE_ROAD("spiceRoad"),
     @SerialName("squad") SQUAD("squad");
 
     companion object {
-        fun fromId(id: String): GameType = entries.first { it.id == id }
-        fun fromIdOrNull(id: String): GameType? = entries.firstOrNull { it.id == id }
+        fun fromId(id: String): GameType = fromIdOrNull(id) ?: throw NoSuchElementException("unknown game type $id")
+        fun fromIdOrNull(id: String): GameType? = entries.firstOrNull { it.id == id || id in it.legacyIds }
     }
 }
 

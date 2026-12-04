@@ -14,8 +14,8 @@ import com.greenopal.quickgames.core.engine.GameRegistry
 import com.greenopal.quickgames.core.ui.App
 import com.greenopal.quickgames.core.ui.GameUiRegistry
 import com.greenopal.quickgames.core.ui.OpenGameRequest
-import com.greenopal.quickgames.games.hexstead.HexsteadDefinition
-import com.greenopal.quickgames.games.hexstead.HexsteadUi
+import com.greenopal.quickgames.games.homestead.HomesteadDefinition
+import com.greenopal.quickgames.games.homestead.HomesteadUi
 import com.greenopal.quickgames.games.spiceroad.SpiceRoadDefinition
 import com.greenopal.quickgames.games.spiceroad.SpiceRoadUi
 import com.greenopal.quickgames.games.squad.SquadDefinition
@@ -35,9 +35,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val registry = GameRegistry(
-            listOf(TicTacToeDefinition, RpsDefinition, RpgDefinition, HexsteadDefinition, SpiceRoadDefinition, SquadDefinition)
+            listOf(TicTacToeDefinition, RpsDefinition, RpgDefinition, HomesteadDefinition, SpiceRoadDefinition, SquadDefinition)
         )
-        val uiRegistry = GameUiRegistry(listOf(TicTacToeUi, RpsUi, RpgUi, HexsteadUi, SpiceRoadUi, SquadUi))
+        val uiRegistry = GameUiRegistry(listOf(TicTacToeUi, RpsUi, RpgUi, HomesteadUi, SpiceRoadUi, SquadUi))
         val client = (application as QuickGamesApplication).client
         if (savedInstanceState == null) {
             handleNotificationIntent(intent)

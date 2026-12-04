@@ -15,7 +15,7 @@ Target length: 6–10 rounds, played over days. Every tuning value lives in `Ww2
 - Contract (`core/engine/.../GameEngine.kt`): `GameEngine { activePlayer, validate, apply }` over JSON strings; `GameDefinition { gameType, displayName, configVariants, engineVersion, turnDeadlineHours, configJson(variant), engine(), initialStateJson(configJson, players, seed), publicStateJson }`.
 - The lobby is platform, not game code. Games start from the generic start/join lobby (`openGames`, `core:ui` and `server/OpenGames.kt`). The game module only supplies a `GameDefinition` and never touches matchmaking. The server shuffles host and guest, so `playerIndex 0` (who plays Axis) is random.
 - The server generates a hidden dice seed per submission and passes it to `apply`. Clients never see a seed before the dice are rolled.
-- There is no read path for `logs/` in the client. What happened last turn travels in the public state as `lastTurn` (as `hexstead` does with `lastTurnEvents`).
+- There is no read path for `logs/` in the client. What happened last turn travels in the public state as `lastTurn` (as `homestead` does with `lastTurnEvents`).
 - Resign, push notifications and the deadline sweep already exist. The sweep runs weekly, so a 72 h deadline is enforced up to about a week late.
 - Config is re-read from `configJson(variant)` on every submission (not frozen per game). A tuning deploy changes games in progress. Accepted while testing between two phones.
 

@@ -4,11 +4,11 @@ A 2-player, short version of a Catan-style resource game for the quickgames plat
 
 ## 0. As built (2026-11-16)
 
-The game is in `games/hexstead` (rules) and `games/hexstead-ui` (screen), game type `hexstead`, shown in the app as **Hexstead**. The rules below are what was built, with these names:
+The game is in `games/homestead` (rules) and `games/homestead-ui` (screen), game type `homestead`, shown in the app as **Homestead**. It was called Hexstead until 2026-11-25; games saved under the old `hexstead` type id still load as Homestead. The rules below are what was built, with these names:
 
 | In this doc | In the game |
 |---|---|
-| Mini Katan | Hexstead |
+| Mini Katan | Homestead |
 | Brick, Lumber, Wool, Grain, Ore | Brick, Wood, Sheep, Wheat, Stone |
 | Knight / Largest Army | Raider / Most Raiders |
 | Victory Point card | Monument |

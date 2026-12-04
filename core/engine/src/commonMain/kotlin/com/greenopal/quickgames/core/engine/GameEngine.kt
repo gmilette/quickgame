@@ -52,7 +52,7 @@ class GameRegistry(definitions: List<GameDefinition>) {
         all.getValue(gameType)
 
     fun byId(gameTypeId: String): GameDefinition? =
-        GameType.entries.firstOrNull { it.id == gameTypeId }?.let { all[it] }
+        GameType.fromIdOrNull(gameTypeId)?.let { all[it] }
 }
 
 fun seedForRound(baseSeed: Long, round: Int): Long =
