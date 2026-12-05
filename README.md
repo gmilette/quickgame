@@ -76,6 +76,39 @@ npx firebase deploy --only firestore --project quickgame-336e4   # rules and ind
 Then reinstall the app on each phone. The app, rules and server have to match,
 so do all of these together.
 
+## Releasing to Google Play
+
+Play takes a signed app bundle (`.aab`). Google re-signs it with the app signing
+key it holds (Play App Signing); we sign uploads with our own upload key.
+
+One-time setup: create the upload key and keep a backup outside the repo:
+```
+keytool -genkeypair -v -keystore ~/keys/quickgames-upload.jks -alias upload \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+then add to `~/.gradle/gradle.properties`:
+```
+quickgamesUploadStoreFile=/Users/<you>/keys/quickgames-upload.jks
+quickgamesUploadStorePassword=...
+quickgamesUploadKeyAlias=upload
+quickgamesUploadKeyPassword=...
+```
+
+The keystore and passwords never go in the repo (`*.jks` and `*.keystore` are
+git-ignored). Keep a copy of the `.jks` and its passwords in a password manager.
+If the upload key is lost or leaked, Play Console → Setup → App signing can
+reset it; the app signing key itself stays with Google.
+
+Each release: build with a `versionCode` higher than any uploaded before:
+```
+./gradlew :app:android:bundleRelease -PversionCode=2 -PversionName=0.1.1
+```
+and upload `app/android/build/outputs/bundle/release/android-release.aab`
+in Play Console → Testing → Internal testing → Create new release.
+
+Release builds don't allow plain-HTTP traffic; only debug builds can reach the
+local emulators.
+
 Read the server logs:
 ```
 gcloud run services logs read quickgames-server --project quickgame-336e4 --region us-central1

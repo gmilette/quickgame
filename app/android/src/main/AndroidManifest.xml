@@ -9,7 +9,6 @@
         android:label="QuickGames"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

@@ -18,5 +18,7 @@ app/ios/iosApp/Pods/
 app/ios/iosApp/iosApp.xcodeproj/
 app/ios/iosApp/iosApp.xcworkspace/
 app/ios/Shared.podspec
+*.jks
+*.keystore
 google-services.json
 GoogleService-Info.plist

@@ -3,6 +3,10 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
+  "hosting": {
+    "public": "hosting",
+    "cleanUrls": true
+  },
   "emulators": {
     "auth": {
       "port": 9099

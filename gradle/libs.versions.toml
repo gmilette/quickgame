@@ -6,6 +6,7 @@ serialization = "1.10.0"
 coroutines = "1.10.2"
 gitlive = "2.5.0"
 activityCompose = "1.10.1"
+fragment = "1.8.6"
 androidCompileSdk = "36"
 androidMinSdk = "26"
 googleCloudBom = "26.50.0"
@@ -18,6 +19,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 gitlive-firebase-auth = { module = "dev.gitlive:firebase-auth", version.ref = "gitlive" }
 gitlive-firebase-firestore = { module = "dev.gitlive:firebase-firestore", version.ref = "gitlive" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 google-cloud-bom ={ module = "com.google.cloud:libraries-bom", version.ref = "googleCloudBom" }
 google-cloud-firestore = { module = "com.google.cloud:google-cloud-firestore" }

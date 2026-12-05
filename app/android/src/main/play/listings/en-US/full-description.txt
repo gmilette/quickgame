@@ -1,0 +1,20 @@
+QuickGames is a collection of small two-player games you play against other people, one turn at a time. Start a game, make your move, and get a notification when it's your turn again. No need to be online at the same time.
+
+THE GAMES
+
+• Squad: a squad-tactics battle with fog of war. Plan moves, facing and shots for your soldiers, set up ambushes with opportunity fire, and only see what your soldiers can see. Play a Skirmish points race or a Raid on an enemy base.
+• Homestead: settle a small island of hex tiles, gather resources, trade and build roads and towns. A short game in the style of classic settling board games.
+• Spice Road: explore a desert, open trade routes and send caravans to build monuments. Each game runs for a fixed 12 or 24 hours.
+• Mini RPG: hunt monsters on a shared map for ten rounds to grow stronger, then face your rival in a final battle.
+• Tic-Tac-Toe and Rock Paper Scissors: the classics, for a quick game.
+
+HOW IT WORKS
+
+• Pick a game and host it, or join one that someone else is waiting in.
+• Take your turn whenever suits you. Each turn has a deadline, so games keep moving.
+• Turn notifications tell you when it's your move and when a game ends.
+• Hidden information stays hidden: in Squad your opponent never sees what their soldiers can't.
+
+NO SIGN-UP, NO ADS
+
+There's no account to create. Just choose a display name and play. QuickGames has no ads and no in-app purchases.
