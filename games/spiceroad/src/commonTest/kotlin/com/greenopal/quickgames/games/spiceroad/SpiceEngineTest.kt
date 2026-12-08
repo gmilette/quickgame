@@ -75,14 +75,77 @@ class SpiceEngineTest {
         assertEquals(listOf("a", "b", "b", "a", "a", "b"), order)
     }
 
+    /** Plays [turn] for a and a wait for b, keeping to the snake order. */
+    private fun hour(state: SpiceState, turn: SpiceTurn): SpiceState {
+        var next = state
+        for (uid in listOf(next.activePlayer(), next.opponentOf(next.activePlayer()))) {
+            next = play(next, uid, if (uid == "a") turn else SpiceTurn(SpiceContent.WAIT))
+        }
+        return next
+    }
+
+    private fun stock(state: SpiceState) = state.traders.getValue("a").stock.values.sum()
+
     @Test
-    fun aNearTileDeliversEveryHourAndARoyalTileEveryThree() {
-        var state = start(3)
-        state = play(state, "a", SpiceTurn(SpiceContent.EXPLORE, tile = 1, assignments = listOf(1)))
-        state = play(state, "b", SpiceTurn(SpiceContent.WAIT))
-        assertEquals(SpiceContent.START_CAPACITY, state.traders.getValue("a").stock.values.sum())
-        assertEquals(1, state.lastDeliveries.size)
-        assertEquals(3, SpiceRules.tripHours(state, "a", SpiceContent.ROYAL_A))
+    fun aHandMovedCaravanFillsUpThenRunsANearTileEveryTurn() {
+        var state = hour(start(3), SpiceTurn(SpiceContent.EXPLORE, tile = 1))
+        state = hour(state, SpiceTurn(SpiceContent.WAIT, moves = listOf(CaravanMove(0, listOf(1)))))
+        val caravan = state.traders.getValue("a").caravans.single()
+        assertEquals(Caravan(at = 1, load = SpiceContent.START_CAPACITY, from = 1, route = 1), caravan)
+        assertEquals(0, stock(state))
+
+        // From here it runs on its own: home to unload and straight back out, every turn.
+        state = hour(state, SpiceTurn(SpiceContent.WAIT))
+        assertEquals(SpiceContent.START_CAPACITY, stock(state))
+        state = hour(state, SpiceTurn(SpiceContent.WAIT))
+        assertEquals(2 * SpiceContent.START_CAPACITY, stock(state))
+        assertEquals(1, state.traders.getValue("a").caravans.single().at)
+    }
+
+    @Test
+    fun spiceBroughtHomeCanBeSpentTheSameTurn() {
+        var state = hour(start(3), SpiceTurn(SpiceContent.EXPLORE, tile = 1))
+        state = hour(state, SpiceTurn(SpiceContent.WAIT, moves = listOf(CaravanMove(0, listOf(1)))))
+        // Holding 3 of the spice, the first monument (cost 6) is only affordable once the caravan's 3 are home.
+        val spice = state.tiles[1].spice!!
+        val a = state.traders.getValue("a")
+        state = state.copy(traders = state.traders + ("a" to a.copy(stock = mapOf(spice to 3))))
+        val build = SpiceTurn(SpiceContent.MONUMENT, payment = mapOf(spice to 6))
+        assertEquals(listOf("paymentNotInStock"), SpiceRules.play(state, "a", build.copy(moves = listOf(CaravanMove(0, emptyList())))).errors)
+        val built = hour(state, build.copy(moves = listOf(CaravanMove(0, listOf(0)))))
+        assertEquals(1, built.traders.getValue("a").monuments)
+    }
+
+    @Test
+    fun handMovesMustBeConnectedUnblockedAndWithinRange() {
+        val base = start(3)
+        val state = base.copy(tiles = base.tiles.map { if (it.id == 5) it.copy(owner = "b") else it })
+        fun errors(vararg moves: CaravanMove) =
+            SpiceRules.play(state, "a", SpiceTurn(SpiceContent.WAIT, moves = moves.toList())).errors
+        assertEquals(listOf("pathNotConnected"), errors(CaravanMove(0, listOf(2))))
+        assertEquals(listOf("pathBlocked"), errors(CaravanMove(0, listOf(5))))
+        assertEquals(listOf("pathTooLong"), errors(CaravanMove(0, listOf(1, 2, 3))))
+        assertEquals(listOf("unknownCaravan"), errors(CaravanMove(1, listOf(1))))
+        assertEquals(listOf("caravanMovedTwice"), errors(CaravanMove(0, listOf(1)), CaravanMove(0, emptyList())))
+    }
+
+    @Test
+    fun aCaravanOnlyFillsAtTheEndOfItsMoveAndNotFromATileAnotherCaravanIsCarryingFrom() {
+        val base = start(3)
+        val owned = base.tiles.map { if (it.id == 1 || it.id == 2) it.copy(owner = "a") else it }
+        val trader = Trader(caravans = listOf(Caravan(at = 2, load = 3, from = 2, route = 2), Caravan()))
+        val state = base.copy(tiles = owned, traders = base.traders + ("a" to trader))
+        val moved = assertNotNull(SpiceRules.move(state, "a", listOf(CaravanMove(1, listOf(1, 2)))).state)
+        val second = moved.traders.getValue("a").caravans[1]
+        assertEquals(Caravan(at = 2), second)
+    }
+
+    @Test
+    fun movesAndUpgradesSetRunTimes() {
+        val state = start(3)
+        assertEquals(3.0, SpiceRules.runTurns(state, "a", SpiceContent.ROYAL_A))
+        val camels = state.copy(traders = state.traders + ("a" to Trader(camelLevel = 1)))
+        assertEquals(2.0, SpiceRules.runTurns(camels, "a", SpiceContent.ROYAL_A))
     }
 
     @Test
@@ -126,23 +189,6 @@ class SpiceEngineTest {
         )
         assertEquals(2, built.traders.getValue("a").monuments)
         assertEquals(mapOf(Spice.SAFFRON to 1, Spice.PEPPER to 1), built.traders.getValue("a").stock)
-    }
-
-    @Test
-    fun exchangeGivesHalfValueAndOnlyRevealedSpices() {
-        val base = start(7)
-        val state = base.copy(traders = base.traders + ("a" to Trader(stock = mapOf(Spice.SAFFRON to 1))))
-        val revealed = base.tiles.first { it.faceUp && it.spice != null && it.spice.price == 1 }.spice!!
-        val swapped = play(
-            state, "a",
-            SpiceTurn(SpiceContent.WAIT, exchanges = listOf(Exchange(mapOf(Spice.SAFFRON to 1), mapOf(revealed to 5))))
-        )
-        assertEquals(mapOf(revealed to 5), swapped.traders.getValue("a").stock)
-        val tooMuch = SpiceTurn(SpiceContent.WAIT, exchanges = listOf(Exchange(mapOf(Spice.SAFFRON to 1), mapOf(revealed to 6))))
-        assertEquals(listOf("exchangeTooCheap"), SpiceRules.play(state, "a", tooMuch).errors)
-        val hiddenSpice = Spice.entries.first { spice -> base.tiles.none { it.faceUp && it.spice == spice } }
-        val unseen = SpiceTurn(SpiceContent.WAIT, exchanges = listOf(Exchange(mapOf(Spice.SAFFRON to 1), mapOf(hiddenSpice to 1))))
-        assertEquals(listOf("exchangeSpiceNotRevealed"), SpiceRules.play(state, "a", unseen).errors)
     }
 
     @Test

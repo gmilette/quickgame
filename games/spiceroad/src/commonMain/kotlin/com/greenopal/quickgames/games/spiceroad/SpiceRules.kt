@@ -26,27 +26,57 @@ object SpiceRules {
 
     fun claimCost(tile: Tile): Int = if (tile.spice?.royal == true) SpiceContent.ROYAL_TRIBUTE else 0
 
-    fun routeLength(state: SpiceState, uid: String, target: Int): Int? {
-        val home = state.homeOf(uid)
-        val dist = mutableMapOf(home to 0)
-        val queue = ArrayDeque(listOf(home))
+    /** A caravan may enter any square except the opponent's tiles. */
+    fun passable(state: SpiceState, uid: String, id: Int): Boolean {
+        val owner = state.tiles[id].owner
+        return owner == null || owner == uid
+    }
+
+    /** The shortest path from [from] to [to], excluding [from], or null if the opponent's tiles cut it off. */
+    fun path(state: SpiceState, uid: String, from: Int, to: Int): List<Int>? {
+        if (from == to) return emptyList()
+        val previous = mutableMapOf(from to from)
+        val queue = ArrayDeque(listOf(from))
         while (queue.isNotEmpty()) {
             val at = queue.removeFirst()
-            if (at == target) return dist.getValue(at)
             for (n in SpiceContent.neighbours(at)) {
-                val owner = state.tiles[n].owner
-                if (n !in dist && (owner == null || owner == uid)) {
-                    dist[n] = dist.getValue(at) + 1
-                    queue += n
+                if (n in previous || !passable(state, uid, n)) continue
+                previous[n] = at
+                if (n == to) {
+                    val steps = mutableListOf(n)
+                    while (previous.getValue(steps.last()) != from) steps += previous.getValue(steps.last())
+                    return steps.reversed()
                 }
+                queue += n
             }
         }
         return null
     }
 
-    fun tripHours(state: SpiceState, uid: String, target: Int): Int? {
+    fun routeLength(state: SpiceState, uid: String, target: Int): Int? =
+        path(state, uid, state.homeOf(uid), target)?.size
+
+    /** Turns a caravan takes, on average, to run from home to [target] and back. */
+    fun runTurns(state: SpiceState, uid: String, target: Int): Double? {
         val length = routeLength(state, uid, target) ?: return null
-        return (length - state.traders.getValue(uid).camelLevel).coerceAtLeast(1)
+        return 2.0 * length / state.traders.getValue(uid).moves
+    }
+
+    /** The squares a caravan standing on [from] can reach this turn. */
+    fun reachable(state: SpiceState, uid: String, from: Int): Set<Int> {
+        val moves = state.traders.getValue(uid).moves
+        val dist = mutableMapOf(from to 0)
+        val queue = ArrayDeque(listOf(from))
+        while (queue.isNotEmpty()) {
+            val at = queue.removeFirst()
+            if (dist.getValue(at) == moves) continue
+            for (n in SpiceContent.neighbours(at)) {
+                if (n in dist || !passable(state, uid, n)) continue
+                dist[n] = dist.getValue(at) + 1
+                queue += n
+            }
+        }
+        return dist.keys
     }
 
     fun upgradeCost(trader: Trader, action: String): Int? = when (action) {
@@ -88,24 +118,80 @@ object SpiceRules {
         return payment.filterValues { it > 0 }.takeIf { value(it) >= cost && it.size >= kinds }
     }
 
-    fun afterExchanges(trader: Trader, exchanges: List<Exchange>): Trader =
-        exchanges.fold(trader) { t, e -> t.copy(stock = add(subtract(t.stock, e.give), e.take)) }
+    /**
+     * Moves [uid]'s caravans: first the ones in [moves], by hand, then every other caravan with a
+     * route runs it on its own. A caravan fills up when it ends a hand move on one of its owner's
+     * source tiles (or reaches its route tile on its own), and unloads when it steps onto home.
+     */
+    fun move(state: SpiceState, uid: String, moves: List<CaravanMove>): TurnOutcome {
+        val trader = state.traders[uid] ?: return fail("unknownPlayer")
+        if (moves.any { it.caravan !in trader.caravans.indices }) return fail("unknownCaravan")
+        if (moves.map { it.caravan }.toSet().size != moves.size) return fail("caravanMovedTwice")
+
+        val home = state.homeOf(uid)
+        val caravans = trader.caravans.toMutableList()
+        var stock = trader.stock
+        val deliveries = mutableListOf<Delivery>()
+
+        fun fill(i: Int) {
+            val c = caravans[i]
+            val here = c.at ?: return
+            val tile = state.tiles[here]
+            val busy = caravans.withIndex().any { (j, other) -> j != i && other.from == here }
+            if (c.load == 0 && tile.kind == SpiceContent.SOURCE && tile.owner == uid && !busy) {
+                caravans[i] = c.copy(load = trader.capacity, from = here, route = here)
+            }
+        }
+
+        fun step(i: Int, to: Int) {
+            val c = caravans[i].copy(at = if (to == home) null else to)
+            caravans[i] = c
+            if (to == home && c.load > 0) {
+                val spice = state.tiles[c.from!!].spice!!
+                deliveries += Delivery(uid, c.from, spice, c.load)
+                stock = add(stock, mapOf(spice to c.load))
+                caravans[i] = c.copy(load = 0, from = null)
+            }
+        }
+
+        for (m in moves) {
+            if (m.path.size > trader.moves) return fail("pathTooLong")
+            var at = state.positionOf(uid, caravans[m.caravan])
+            for (square in m.path) {
+                if (square !in SpiceContent.neighbours(at)) return fail("pathNotConnected")
+                if (!passable(state, uid, square)) return fail("pathBlocked")
+                step(m.caravan, square)
+                at = square
+            }
+            fill(m.caravan)
+        }
+
+        val handMoved = moves.map { it.caravan }.toSet()
+        for (i in caravans.indices) {
+            val route = caravans[i].route ?: continue
+            if (i in handMoved) continue
+            if (caravans[i].load == 0 && caravans[i].at == route) fill(i)
+            repeat(trader.moves) {
+                val c = caravans[i]
+                val goal = if (c.load > 0) home else route
+                val next = path(state, uid, state.positionOf(uid, c), goal)?.firstOrNull() ?: return@repeat
+                step(i, next)
+                if (next == route) fill(i)
+            }
+        }
+
+        val moved = trader.copy(stock = stock, caravans = caravans)
+        val shown = state.lastDeliveries.filter { it.uid != uid } + deliveries
+        return TurnOutcome(state.copy(traders = state.traders + (uid to moved), lastDeliveries = shown), emptyList())
+    }
 
     fun play(state: SpiceState, uid: String, turn: SpiceTurn): TurnOutcome {
         if (state.complete) return fail("gameComplete")
         if (state.activePlayer() != uid) return fail("notActivePlayer")
-        var trader = state.traders[uid] ?: return fail("unknownPlayer")
-        var tiles = state.tiles
-
-        for (exchange in turn.exchanges) {
-            if ((exchange.give.values + exchange.take.values).any { it < 0 }) return fail("negativeUnits")
-            if (exchange.give.any { (spice, units) -> units > (trader.stock[spice] ?: 0) }) return fail("exchangeNotInStock")
-            if (exchange.take.keys.any { spice -> tiles.none { it.faceUp && it.spice == spice } }) {
-                return fail("exchangeSpiceNotRevealed")
-            }
-            if (value(exchange.give) < SpiceContent.EXCHANGE_RATE * value(exchange.take)) return fail("exchangeTooCheap")
-            trader = trader.copy(stock = add(subtract(trader.stock, exchange.give), exchange.take))
-        }
+        val moved = move(state, uid, turn.moves)
+        val afterMoves = moved.state ?: return moved
+        var trader = afterMoves.traders.getValue(uid)
+        var tiles = afterMoves.tiles
 
         var cost = 0
         var kinds = 0
@@ -141,18 +227,7 @@ object SpiceRules {
         if (payment.size < kinds) return fail("paymentNeedsMoreSpices")
         trader = trader.copy(stock = subtract(trader.stock, payment))
 
-        if (turn.assignments.isNotEmpty()) {
-            if (turn.assignments.size != trader.caravans.size) return fail("assignmentCountMismatch")
-            val targets = turn.assignments.filterNotNull()
-            if (targets.size != targets.toSet().size) return fail("tileAssignedTwice")
-            if (targets.any { id -> tiles.getOrNull(id)?.let { it.kind == SpiceContent.SOURCE && it.owner == uid } != true }) {
-                return fail("assignmentNotOwned")
-            }
-            trader = trader.copy(caravans = trader.caravans.mapIndexed { i, c -> c.copy(next = turn.assignments[i]) })
-        }
-
-        var next = state.copy(tiles = tiles, traders = state.traders + (uid to trader))
-        next = depart(next, uid)
+        var next = afterMoves.copy(tiles = tiles, traders = afterMoves.traders + (uid to trader))
         next = if (state.turnInHour == 0) next.copy(turnInHour = 1) else endHour(next)
         return TurnOutcome(next, emptyList())
     }
@@ -168,32 +243,8 @@ object SpiceRules {
         return tiles.map { if (it.id in shown && !it.faceUp) it.copy(faceUp = true) else it }
     }
 
-    private fun depart(state: SpiceState, uid: String): SpiceState {
-        val trader = state.traders.getValue(uid)
-        val caravans = trader.caravans.map { caravan ->
-            val hours = caravan.next?.takeIf { caravan.target == null }?.let { tripHours(state, uid, it) }
-            if (hours == null) caravan else caravan.copy(target = caravan.next, hoursLeft = hours)
-        }
-        return state.copy(traders = state.traders + (uid to trader.copy(caravans = caravans)))
-    }
-
     private fun endHour(state: SpiceState): SpiceState {
-        val deliveries = mutableListOf<Delivery>()
-        var next = state
-        for (uid in state.players) {
-            var trader = next.traders.getValue(uid)
-            val caravans = trader.caravans.map { caravan ->
-                val target = caravan.target ?: return@map caravan
-                if (caravan.hoursLeft > 1) return@map caravan.copy(hoursLeft = caravan.hoursLeft - 1)
-                val spice = state.tiles[target].spice!!
-                deliveries += Delivery(uid, target, spice, trader.capacity)
-                trader = trader.copy(stock = add(trader.stock, mapOf(spice to trader.capacity)))
-                caravan.copy(target = null, hoursLeft = 0)
-            }
-            next = next.copy(traders = next.traders + (uid to trader.copy(caravans = caravans)))
-            next = depart(next, uid)
-        }
-        next = next.copy(hour = state.hour + 1, turnInHour = 0, lastDeliveries = deliveries)
+        var next = state.copy(hour = state.hour + 1, turnInHour = 0)
         if (next.hour > next.totalHours) {
             next = next.copy(complete = true, winner = winner(next))
         }

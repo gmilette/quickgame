@@ -13,7 +13,11 @@ data class Weapon(
     val damage: Int,
     val meleePct: Int,
     val meleeAccuracy: Int,
-    val meleeDamage: Int
+    val meleeDamage: Int,
+    /** Squares a shot can travel before accuracy starts to drop. */
+    val rangeFree: Int = SquadContent.RANGE_FREE,
+    /** Accuracy lost per square beyond [rangeFree]. */
+    val rangePenalty: Int = SquadContent.RANGE_PENALTY
 ) {
     fun shot(type: String): Shot? = when (type) {
         OrderType.SNAP -> snap
@@ -81,6 +85,15 @@ object SquadContent {
         "Auto-rifle", snap = Shot(25, 45), aimed = Shot(50, 65), auto = Shot(40, 30),
         skillFactor = 30, damage = 14, meleePct = 30, meleeAccuracy = 40, meleeDamage = 8
     )
+    /**
+     * The Sergeant's one-handed pistol: cheap, accurate snap shots up close (good for opportunity
+     * fire), no auto, lighter hits, and accuracy that falls away quickly past 3 squares.
+     */
+    val SIDEARM = Weapon(
+        "Sidearm", snap = Shot(15, 50), aimed = Shot(35, 60), auto = null,
+        skillFactor = 35, damage = 13, meleePct = 25, meleeAccuracy = 45, meleeDamage = 9,
+        rangeFree = 3, rangePenalty = 5
+    )
     val LONG_RIFLE = Weapon(
         "Long rifle", snap = Shot(30, 35), aimed = Shot(60, 80), auto = null,
         skillFactor = 40, damage = 20, meleePct = 30, meleeAccuracy = 40, meleeDamage = 8
@@ -95,7 +108,7 @@ object SquadContent {
     )
 
     val kinds: Map<String, UnitKind> = mapOf(
-        "SERGEANT" to UnitKind("Sergeant", 36, 30, 60, 55, listOf(6, 4, 2), AUTO_RIFLE, 1),
+        "SERGEANT" to UnitKind("Sergeant", 36, 30, 60, 55, listOf(6, 4, 2), SIDEARM, 1),
         "TROOPER" to UnitKind("Trooper", 36, 26, 50, 50, listOf(6, 4, 2), AUTO_RIFLE, 1),
         "MARKSMAN" to UnitKind("Marksman", 32, 22, 70, 45, listOf(4, 3, 2), LONG_RIFLE, 0),
         "HEAVY" to UnitKind("Heavy", 28, 36, 45, 35, listOf(10, 7, 4), HEAVY_BEAM, 0),
@@ -153,8 +166,7 @@ object SquadContent {
         Start("TROOPER", "Pike", 0, 10, 0),
         Start("SERGEANT", "Ash", 2, 10, 0),
         Start("HEAVY", "Bolt", 4, 10, 0),
-        Start("STRIKER", "Jinx", 6, 10, 0),
-        Start("TROOPER", "Flint", 8, 10, 0)
+        Start("STRIKER", "Jinx", 6, 10, 0)
     )
     private val defenders = listOf(
         Start("TROOPER", "Rook", 3, 2, 4),

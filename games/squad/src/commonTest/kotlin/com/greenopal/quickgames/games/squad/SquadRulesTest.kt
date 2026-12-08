@@ -52,6 +52,20 @@ class SquadRulesTest {
     }
 
     @Test
+    fun theSergeantsSidearmIsBetterUpCloseAndWorseAtRange() {
+        val grid = Grid(SquadContent.raidMap, emptyList())
+        val sergeant = unit(0, a, 0, 8, 2, kind = "SERGEANT")
+        val trooper = unit(1, a, 0, 8, 2)
+        val near = unit(2, b, 2, 8, 6)
+        val far = unit(3, b, 8, 8, 6)
+        fun snap(shooter: SquadUnit, target: SquadUnit) = SquadRules.hitChance(grid, shooter, target, OrderType.SNAP)
+        assertTrue(snap(sergeant, near) > snap(trooper, near))
+        assertTrue(snap(sergeant, far) < snap(trooper, far))
+        assertEquals(0, SquadRules.hitChance(grid, sergeant, near, OrderType.AUTO), "no auto fire")
+        assertTrue(SquadRules.shotCost(sergeant, OrderType.SNAP)!! < SquadRules.shotCost(trooper, OrderType.SNAP)!!)
+    }
+
+    @Test
     fun visionArcAndWalls() {
         val grid = Grid(SquadContent.skirmishMap, emptyList())
         assertFalse(Vision.clear(grid, 0, 1, 3, 1), "walls block sight")
@@ -203,10 +217,10 @@ class SquadRulesTest {
         val json = SquadDefinition.initialStateJson(config, players, 7)
         val initial = SquadEngine.decode(json)
         assertEquals(SquadContent.RAID, initial.mode)
-        assertEquals(5, initial.remaining[a])
+        assertEquals(4, initial.remaining[a])
         assertEquals(3, initial.remaining[b])
 
-        val wrong = SquadJson.json.encodeToString(SquadTurn(listOf(move(5, 0))))
+        val wrong = SquadJson.json.encodeToString(SquadTurn(listOf(move(4, 0))))
         assertEquals(EngineValidation.Invalid(listOf("notYourUnit")), SquadEngine.validate(json, wrong, a, config))
         assertTrue(SquadEngine.validate(json, "{", a, config) is EngineValidation.Invalid)
 

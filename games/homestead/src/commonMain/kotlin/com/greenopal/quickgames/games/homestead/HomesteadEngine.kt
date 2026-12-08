@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.homestead
 
 import com.greenopal.quickgames.core.engine.EngineResult
 import com.greenopal.quickgames.core.engine.EngineValidation
+import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameEngine
 import com.greenopal.quickgames.core.engine.SeededRng
@@ -87,5 +88,15 @@ object HomesteadDefinition : GameDefinition {
             winner = null
         )
         return HomesteadJson.json.encodeToString(state)
+    }
+
+    override fun bot(): GameBot = HomesteadPracticeBot
+}
+
+/** Plays from the public view, which in Homestead is the whole state (see [HomesteadBot]). */
+private object HomesteadPracticeBot : GameBot {
+    override fun turnJson(viewJson: String, uid: String, configJson: String): String {
+        val state = HomesteadJson.json.decodeFromString<HomesteadState>(viewJson)
+        return HomesteadJson.json.encodeToString(HomesteadBot.turn(state, uid))
     }
 }

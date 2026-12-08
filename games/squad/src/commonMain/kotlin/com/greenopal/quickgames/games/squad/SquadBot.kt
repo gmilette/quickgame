@@ -1,7 +1,7 @@
 package com.greenopal.quickgames.games.squad
 
 /**
- * A simple greedy player that only uses its own view, for the balance simulation.
+ * A simple greedy player that only uses its own view, for practice games and the balance simulation.
  * [reserve] is the share of each unit's AP it tries to keep for opportunity fire when it moves.
  */
 class SquadBot(val name: String, private val reserve: Double = 0.3, private val grenades: Boolean = true) {
@@ -34,6 +34,24 @@ class SquadBot(val name: String, private val reserve: Double = 0.3, private val 
             val dir = Dir.toward(adjacent.x - u.x, adjacent.y - u.y)
             if (u.stats.weapon.snap == null || u.stats.weapon.meleeAccuracy >= 60) {
                 while (apply(Order(u.id, OrderType.MELEE, dir = dir))) Unit
+                return orders
+            }
+        }
+
+        // Melee units charge the nearest enemy they know about, keeping enough AP to strike on arrival.
+        if (u.stats.weapon.snap == null) {
+            val prey = enemies.minByOrNull { Dir.distance(u.x, u.y, it.x, it.y) }?.let { it.x to it.y }
+                ?: state.lastSeen[uid]?.maxByOrNull { it.turn }?.let { it.x to it.y }
+            if (prey != null) {
+                val strike = SquadRules.meleeCost(u)
+                for (dir in bestRoute(state, u, prey.first, prey.second)?.dirs.orEmpty()) {
+                    if (u.ap - SquadRules.moveCost(grid, u, dir) < strike) break
+                    if (!apply(Order(u.id, OrderType.MOVE, dir = dir))) break
+                }
+                enemies.firstOrNull { Dir.distance(u.x, u.y, it.x, it.y) == 1 }?.let { adjacent ->
+                    val dir = Dir.toward(adjacent.x - u.x, adjacent.y - u.y)
+                    while (apply(Order(u.id, OrderType.MELEE, dir = dir))) Unit
+                }
                 return orders
             }
         }

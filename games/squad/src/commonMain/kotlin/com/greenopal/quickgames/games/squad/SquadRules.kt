@@ -65,7 +65,7 @@ object SquadRules {
             else -> bonus
         }
         val range = Dir.distance(shooter.x, shooter.y, target.x, target.y)
-        chance -= SquadContent.RANGE_PENALTY * max(0, range - SquadContent.RANGE_FREE)
+        chance -= weapon.rangePenalty * max(0, range - weapon.rangeFree)
         if (grid.rubble(target.x, target.y)) chance -= SquadContent.COVER_ACCURACY
         return clampChance(chance)
     }

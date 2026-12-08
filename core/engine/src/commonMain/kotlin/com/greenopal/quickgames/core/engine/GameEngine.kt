@@ -32,6 +32,9 @@ interface GameDefinition {
 
     /** How a variant is named in the lobby, for games with more than one. */
     fun variantLabel(variant: String): String = variant
+
+    /** The heading for the variant choice on the setup screen, for games with more than one. */
+    val variantTitle: String get() = "Mode"
     fun engine(): GameEngine
     fun initialStateJson(configJson: String, players: List<PlayerRef>, seed: Long): String
     fun publicStateJson(stateJson: String): String = stateJson
@@ -43,6 +46,18 @@ interface GameDefinition {
      * of the public state.
      */
     fun playerStateJson(stateJson: String, uid: String): String? = null
+
+    /** A computer opponent for practice games, or null if this game has none. */
+    fun bot(): GameBot? = null
+}
+
+/** Plays one side of a game on the device, for single-player practice. */
+interface GameBot {
+    /**
+     * The bot's submission for its turn. [viewJson] is what the bot's player may see: their
+     * [GameDefinition.playerStateJson], or the [GameDefinition.publicStateJson] when there is none.
+     */
+    fun turnJson(viewJson: String, uid: String, configJson: String): String
 }
 
 class GameRegistry(definitions: List<GameDefinition>) {

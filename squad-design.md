@@ -46,18 +46,21 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 ### Weapons
 
-| Weapon | Snap AP% / acc | Aimed | Auto (3 shots) | Skill factor | Damage | Melee AP% / acc / dmg |
-|---|---|---|---|---|---|---|
-| Auto-rifle | 25 / 45 | 50 / 65 | 40 / 30 | 30 | 14 | 30 / 40 / 8 |
-| Long rifle | 30 / 35 | 60 / 80 | — | 40 | 20 | 30 / 40 / 8 |
-| Heavy beam | 35 / 35 | 65 / 55 | 50 / 25 | 20 | 24 | 35 / 30 / 10 |
-| Blade | — | — | — | — | — | 20 / 70 / 20 |
+| Weapon | Snap AP% / acc | Aimed | Auto (3 shots) | Skill factor | Damage | Range: free squares / −acc per square after | Melee AP% / acc / dmg |
+|---|---|---|---|---|---|---|---|
+| Sidearm | 15 / 50 | 35 / 60 | — | 35 | 13 | 3 / 5 | 25 / 45 / 9 |
+| Auto-rifle | 25 / 45 | 50 / 65 | 40 / 30 | 30 | 14 | 4 / 3 | 30 / 40 / 8 |
+| Long rifle | 30 / 35 | 60 / 80 | — | 40 | 20 | 4 / 3 | 30 / 40 / 8 |
+| Heavy beam | 35 / 35 | 65 / 55 | 50 / 25 | 20 | 24 | 4 / 3 | 35 / 30 / 10 |
+| Blade | — | — | — | — | — | — | 20 / 70 / 20 |
+
+The Sergeant's sidearm is a one-handed pistol: cheap, accurate snap shots up close (which also makes it good at opportunity fire), no auto, lighter hits, and accuracy that falls off fast beyond 3 squares.
 
 ### Soldiers
 
 | Kind | AP | HP | Skill | Agility | Armour F/S/R | Weapon | Grenades |
 |---|---|---|---|---|---|---|---|
-| Sergeant | 36 | 30 | 60 | 55 | 6/4/2 | Auto-rifle | 1 |
+| Sergeant | 36 | 30 | 60 | 55 | 6/4/2 | Sidearm | 1 |
 | Trooper | 36 | 26 | 50 | 50 | 6/4/2 | Auto-rifle | 1 |
 | Marksman | 32 | 22 | 70 | 45 | 4/3/2 | Long rifle | 0 |
 | Heavy | 28 | 36 | 45 | 35 | 10/7/4 | Heavy beam | 0 |
@@ -72,7 +75,7 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 ## 6. Raid
 
-- Player index 0 attacks with 5 (Sergeant, 2 Troopers, Heavy, Striker) from the bottom edge. Player index 1 defends a walled base at the top with 3 (Trooper, Marksman, Heavy), starting on guard with full AP.
+- Player index 0 attacks with 4 (Sergeant, Trooper, Heavy, Striker) from the bottom edge. Player index 1 defends a walled base at the top with 3 (Trooper, Marksman, Heavy), starting on guard with full AP.
 - **Sabotage** an adjacent core: 50% AP. Destroying **2 of 3** cores wins for the attacker, as does wiping out the defenders.
 - Defenders win by wiping out the attackers or lasting 12 rounds.
 
@@ -82,8 +85,13 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 | Matchup | Result |
 |---|---|
-| Skirmish, same bot both seats | first seat 41%, second 59%, median 10 turns |
-| Raid, same bot both sides | attacker 64%, defender 35%, median 9 turns |
+| Skirmish, same bot both seats | first seat 46%, second 53%, median 10 turns |
+| Raid, same bot both sides | attacker 49%, defender 50%, median 8 turns |
+| Raid, cautious / rushing attacker vs steady defender | attacker 53% / 79% |
+
+December 2026 rebalance: the Sergeant got the sidearm, Raid went from 5 attackers to 4 (one Trooper fewer; 5 won 69–100% depending on bot style), and the bot now charges with melee units. The simulation also prints per-kind damage, kills, survival and hit rate. With the Sergeant's sidearm, Sergeant and Trooper now deal about the same damage (25 per game in Skirmish); the Heavy is still the strongest unit (40 damage, 46% survive).
+
+The Striker still does almost nothing in bot games (under 5 damage, never survives): it has to walk into opportunity fire from defenders on guard. A rule that made agility reduce hit chance (−(agility − 50) / 2) didn't fix that and was dropped. Fixing it needs either smarter bots (approach through cover, wait for defenders to spend AP) or a rule for melee units, such as cover-to-cover dashes that don't draw opportunity fire.
 
 Seat balance swings a lot with small changes (opening AP of 50% → first seat 72%, 75% → 92%), so it is driven by the bots' fixed timing as much as by the rules. Real play should decide. Raid bots rarely destroy cores; most raids end in a firefight.
 

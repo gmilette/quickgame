@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.rpg
 
 import com.greenopal.quickgames.core.engine.EngineResult
 import com.greenopal.quickgames.core.engine.EngineValidation
+import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameEngine
 import com.greenopal.quickgames.core.engine.SeededRng
@@ -190,6 +191,8 @@ object RpgDefinition : GameDefinition {
     override fun configJson(variant: String): String = """{"variant":"$variant"}"""
 
     override fun engine(): GameEngine = RpgEngine
+
+    override fun bot(): GameBot = RpgPracticeBot
 
     override fun initialStateJson(configJson: String, players: List<PlayerRef>, seed: Long): String {
         val ordered = players.sortedBy { it.playerIndex }.map { it.uid }

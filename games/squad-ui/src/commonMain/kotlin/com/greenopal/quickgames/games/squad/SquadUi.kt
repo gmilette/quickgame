@@ -13,14 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,14 +41,10 @@ import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.ui.GameUi
 import com.greenopal.quickgames.core.ui.PixelPalette
 import com.greenopal.quickgames.core.ui.rememberReplayState
+import kotlinx.coroutines.delay
 
-private val myColor = Color(0xFF4FC3F7)
-private val rivalColor = Color(0xFFF87858)
-private val floorColor = Color(0xFF26263C)
-private val wallColor = Color(0xFF6E6E86)
-private val rubbleColor = Color(0xFF5C4A36)
-private val coreColor = Color(0xFFB388FF)
 private const val REPLAY_STEP_MILLIS = 600L
+private const val CORE_PULSE_MILLIS = 650L
 private const val COLLAPSED_LOG_LINES = 4
 
 private enum class Mode { NONE, FACE, GRENADE }
@@ -167,6 +161,7 @@ object SquadUi : GameUi {
                     selected = selectedUnit?.id,
                     target = targetUnit?.id,
                     current = current,
+                    roster = roster,
                     // A lambda, not ::onCell: references to a local function compare equal across
                     // recompositions, so the board would keep calling the first one.
                     onCell = { x, y -> onCell(x, y) }
@@ -297,8 +292,18 @@ object SquadUi : GameUi {
         selected: Int?,
         target: Int?,
         current: Event?,
+        roster: Map<Int, SquadUnit>,
         onCell: (Int, Int) -> Unit
     ) {
+        var pulse by remember { mutableStateOf(false) }
+        if (state.mode == SquadContent.RAID) {
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(CORE_PULSE_MILLIS)
+                    pulse = !pulse
+                }
+            }
+        }
         val seen = remember(state) {
             (0 until grid.height).flatMap { y ->
                 (0 until grid.width).filter { x -> Vision.playerSeesSquare(grid, state.units, myUid, x, y) }.map { x -> x to y }
@@ -326,25 +331,19 @@ object SquadUi : GameUi {
                     val side = size.width / grid.width
                     fun centre(x: Int, y: Int) = Offset((x + 0.5f) * side, (y + 0.5f) * side)
 
+                    val skirmish = state.mode == SquadContent.SKIRMISH
                     for (y in 0 until grid.height) for (x in 0 until grid.width) {
-                        val topLeft = Offset(x * side, y * side)
-                        val tile = Size(side - 1f, side - 1f)
-                        val colour = when (grid.terrain(x, y)) {
-                            SquadContent.WALL -> wallColor
-                            SquadContent.RUBBLE -> rubbleColor
-                            else -> floorColor
-                        }
-                        drawRect(colour, topLeft, tile)
-                        if (grid.terrain(x, y) == SquadContent.CORE) {
-                            drawCircle(coreColor, side * 0.3f, centre(x, y))
-                        }
-                        if ((x to y) !in seen) drawRect(Color.Black.copy(alpha = 0.45f), topLeft, tile)
+                        val zone = skirmish && SquadContent.inZone(x, y)
+                        drawTile(SquadSprites.terrain(grid, x, y, zone, pulse), x, y, side)
                     }
-                    if (state.mode == SquadContent.SKIRMISH) {
-                        drawRect(
-                            PixelPalette.secondary, Offset(3 * side, 4 * side), Size(3 * side, 3 * side),
-                            style = Stroke(width = 3f)
-                        )
+                    for (u in planned.units.filter { !it.alive }) {
+                        drawTile(SquadSprites.down(u.owner == myUid), u.x, u.y, side)
+                    }
+                    for (y in 0 until grid.height) for (x in 0 until grid.width) {
+                        if ((x to y) !in seen) drawTile(SquadSprites.fog(), x, y, side)
+                    }
+                    for (s in lastSeen) {
+                        drawTile(SquadSprites.ghost(roster[s.unit]?.kind ?: "TROOPER"), s.x, s.y, side)
                     }
                     for (points in paths.values) {
                         for (i in 1 until points.size) {
@@ -356,43 +355,20 @@ object SquadUi : GameUi {
                             )
                         }
                     }
-                    for (s in lastSeen) {
-                        drawCircle(rivalColor.copy(alpha = 0.5f), side * 0.3f, centre(s.x, s.y), style = Stroke(width = 3f))
-                    }
                     for (u in planned.units.filter { it.alive }) {
-                        val c = centre(u.x, u.y)
-                        val colour = if (u.owner == myUid) myColor else rivalColor
-                        drawCircle(colour, side * 0.36f, c)
-                        drawLine(
-                            Color.White,
-                            c,
-                            Offset(c.x + Dir.dx[u.facing] * side * 0.48f, c.y + Dir.dy[u.facing] * side * 0.48f),
-                            strokeWidth = 5f
-                        )
-                        drawHealth(u, c, side)
-                        if (u.id == selected) drawCircle(Color.White, side * 0.46f, c, style = Stroke(width = 4f))
-                        if (u.id == target) drawCircle(PixelPalette.danger, side * 0.46f, c, style = Stroke(width = 4f))
+                        val mine = u.owner == myUid
+                        drawTile(SquadSprites.unit(u.kind, mine, u.facing), u.x, u.y, side)
+                        inTile(u.x, u.y, side) {
+                            facingTick(u.facing, mine)
+                            healthBar(u.health, u.stats.health)
+                            if (u.id == selected) brackets(selectionColour)
+                            if (u.id == target) brackets(PixelPalette.danger)
+                        }
                     }
                     current?.let { drawEvent(it, side, ::centre) }
                 }
-                for (u in planned.units.filter { it.alive }) {
-                    Box(
-                        Modifier.offset(cell * u.x, cell * u.y).size(cell),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(u.stats.name.take(1), style = MaterialTheme.typography.labelLarge, color = Color.Black)
-                    }
-                }
             }
         }
-    }
-
-    private fun DrawScope.drawHealth(u: SquadUnit, c: Offset, side: Float) {
-        val width = side * 0.7f
-        val left = c.x - width / 2
-        val top = c.y + side * 0.36f
-        drawRect(Color.Black, Offset(left, top), Size(width, 5f))
-        drawRect(PixelPalette.primary, Offset(left, top), Size(width * u.health / u.stats.health, 5f))
     }
 
     private fun DrawScope.drawEvent(event: Event, side: Float, centre: (Int, Int) -> Offset) {

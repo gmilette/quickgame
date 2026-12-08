@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,22 +36,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameRegistry
+import com.greenopal.quickgames.core.engine.LocalMatch
 import com.greenopal.quickgames.core.model.GameDoc
 import com.greenopal.quickgames.core.model.GameStatus
 import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.model.OpenGame
 import com.greenopal.quickgames.core.model.PlatformClient
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface Screen {
     data object Menu : Screen
     data object EditName : Screen
     data object PickGame : Screen
+    data class ConfigureGame(val gameType: GameType) : Screen
     data object JoinList : Screen
     data class Waiting(val gameType: GameType, val variant: String, val alreadyHosted: Boolean) : Screen
     data class InGame(val gameId: String) : Screen
+
+    /** A single-player game against the bot, on the device. [attempt] starts a fresh game on PLAY AGAIN. */
+    data class Practice(val gameType: GameType, val variant: String, val attempt: Int = 0) : Screen
 }
+
+private const val BOT_UID = "bot"
+private const val BOT_NAME = "Bot"
+private const val BOT_DELAY_MILLIS = 600L
 
 private const val MAX_NAME_LENGTH = 24
 private const val JOIN_TIMEOUT_MILLIS = 30_000L
@@ -146,6 +158,11 @@ private fun SignedInApp(
         }
     }
 
+    val host: (GameType, String) -> Unit = { gameType, variant ->
+        val hosting = openGames.any { it.hostUid == uid && it.gameType == gameType }
+        screen = Screen.Waiting(gameType, variant, alreadyHosted = hosting)
+    }
+
     when (val current = screen) {
         is Screen.Menu -> MenuScreen(
             registry = registry,
@@ -169,10 +186,28 @@ private fun SignedInApp(
         )
         is Screen.PickGame -> PickGameScreen(
             registry = registry,
-            onPick = { definition, variant ->
-                val hosting = openGames.any { it.hostUid == uid && it.gameType == definition.gameType }
-                screen = Screen.Waiting(definition.gameType, variant, alreadyHosted = hosting)
+            onPick = { definition ->
+                if (definition.configVariants.size > 1 || definition.bot() != null) {
+                    screen = Screen.ConfigureGame(definition.gameType)
+                } else {
+                    host(definition.gameType, definition.configVariants.single())
+                }
             },
+            onBack = { screen = Screen.Menu }
+        )
+        is Screen.ConfigureGame -> ConfigureGameScreen(
+            definition = registry[current.gameType],
+            onStart = { variant -> host(current.gameType, variant) },
+            onPractice = { variant -> screen = Screen.Practice(current.gameType, variant) },
+            onBack = { screen = Screen.PickGame }
+        )
+        is Screen.Practice -> PracticeScreen(
+            registry = registry,
+            uiRegistry = uiRegistry,
+            practice = current,
+            uid = uid,
+            name = currentName,
+            onPlayAgain = { screen = current.copy(attempt = current.attempt + 1) },
             onBack = { screen = Screen.Menu }
         )
         is Screen.JoinList -> JoinListScreen(
@@ -202,10 +237,7 @@ private fun SignedInApp(
             uiRegistry = uiRegistry,
             gameId = current.gameId,
             uid = uid,
-            onPlayAgain = { gameType, variant ->
-                val hosting = openGames.any { it.hostUid == uid && it.gameType == gameType }
-                screen = Screen.Waiting(gameType, variant, alreadyHosted = hosting)
-            },
+            onPlayAgain = host,
             onBack = { screen = Screen.Menu }
         )
     }
@@ -382,34 +414,171 @@ private fun GameRow(registry: GameRegistry, game: GameDoc, uid: String, onOpenGa
 }
 
 @Composable
-private fun BackBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun BackBar(
+    title: String,
+    onBack: () -> Unit,
+    backLabel: String = "< MENU",
+    trailing: @Composable () -> Unit = {}
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextButton(onClick = onBack) { Text("< MENU") }
+        TextButton(onClick = onBack) { Text(backLabel) }
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 8.dp))
         trailing()
     }
 }
 
 @Composable
-private fun PickGameScreen(registry: GameRegistry, onPick: (GameDefinition, String) -> Unit, onBack: () -> Unit) {
-    val choices = registry.all.values.flatMap { definition -> definition.configVariants.map { definition to it } }
+private fun PickGameScreen(registry: GameRegistry, onPick: (GameDefinition) -> Unit, onBack: () -> Unit) {
+    val choices = registry.all.values.toList()
     Column(Modifier.fillMaxSize()) {
         BackBar("START A GAME", onBack)
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(choices) { (definition, variant) ->
-                MenuCard(gameName(registry, definition.gameType, variant), "Tap to start and wait for a player") {
-                    onPick(definition, variant)
+            items(choices) { definition ->
+                val detail = if (definition.configVariants.size > 1) {
+                    "Tap to set up the game"
+                } else {
+                    "Tap to start and wait for a player"
                 }
+                MenuCard(definition.displayName, detail) { onPick(definition) }
             }
         }
     }
 }
+
+/**
+ * Setup for a game with more than one variant or a bot: pick a variant (when there is a choice),
+ * then start hosting it or practise against the bot.
+ */
+@Composable
+private fun ConfigureGameScreen(
+    definition: GameDefinition,
+    onStart: (String) -> Unit,
+    onPractice: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var selected by remember(definition) { mutableStateOf(definition.configVariants.first()) }
+    val hasBot = remember(definition) { definition.bot() != null }
+    Column(Modifier.fillMaxSize()) {
+        BackBar(definition.displayName.uppercase(), onBack, backLabel = "< BACK")
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val variants = if (definition.configVariants.size > 1) definition.configVariants else emptyList()
+            if (variants.isNotEmpty()) item { SectionHeader(definition.variantTitle.uppercase()) }
+            items(variants) { variant ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { selected = variant },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = variant == selected, onClick = { selected = variant })
+                        Text(definition.variantLabel(variant), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (hasBot) {
+                TextButton(onClick = { onPractice(selected) }) { Text("PRACTICE VS BOT") }
+                Spacer(Modifier.width(24.dp))
+                TextButton(onClick = { onStart(selected) }) { Text("PLAY ONLINE") }
+            } else {
+                TextButton(onClick = { onStart(selected) }) { Text("START GAME") }
+            }
+        }
+    }
+}
+
+/** A practice game against the bot. Nothing is saved: leaving the screen ends the game. */
+@Composable
+private fun PracticeScreen(
+    registry: GameRegistry,
+    uiRegistry: GameUiRegistry,
+    practice: Screen.Practice,
+    uid: String,
+    name: String,
+    onPlayAgain: () -> Unit,
+    onBack: () -> Unit
+) {
+    val match = remember(practice) {
+        LocalMatch(registry[practice.gameType], practice.variant, listOf(uid to name, BOT_UID to BOT_NAME))
+    }
+    var game by remember(practice) { mutableStateOf(match.docFor(uid)) }
+    var confirmResign by remember(practice) { mutableStateOf(false) }
+
+    LaunchedEffect(practice, game.round) {
+        if (match.status == GameStatus.ACTIVE && match.activePlayerId == BOT_UID) {
+            delay(BOT_DELAY_MILLIS)
+            val payload = withContext(Dispatchers.Default) { match.botTurnJson(BOT_UID) }
+            match.playBot(BOT_UID, payload)
+            game = match.docFor(uid)
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        BackBar("${gameName(registry, practice.gameType, practice.variant)} (practice)", onBack) {
+            if (game.status == GameStatus.ACTIVE) {
+                TextButton(onClick = {
+                    if (confirmResign) {
+                        match.resign(uid)
+                        game = match.docFor(uid)
+                    } else {
+                        confirmResign = true
+                    }
+                }) {
+                    Text(if (confirmResign) "TAP AGAIN TO RESIGN" else "RESIGN")
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            uiRegistry[practice.gameType].GameScreen(
+                game = game,
+                myUid = uid,
+                onSubmit = { payloadJson ->
+                    if (match.submit(uid, payloadJson).isEmpty()) game = match.docFor(uid)
+                }
+            )
+        }
+        if (game.status != GameStatus.ACTIVE) {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(onClick = onPlayAgain) { Text("PLAY AGAIN") }
+                Spacer(Modifier.width(24.dp))
+                TextButton(onClick = onBack) { Text("MENU") }
+            }
+        }
+    }
+}
+
+/** The practice game as [uid] sees it, in the same shape the online client gives the game UIs. */
+private fun LocalMatch.docFor(uid: String): GameDoc = GameDoc(
+    id = "practice",
+    gameType = definition.gameType,
+    variant = variant,
+    players = players,
+    activePlayerId = activePlayerId,
+    round = round,
+    stateJson = viewFor(uid),
+    status = status,
+    winnerUid = winnerUid,
+    turnDeadlineMillis = null,
+    createdAtMillis = null
+)
 
 @Composable
 private fun JoinListScreen(
@@ -517,7 +686,7 @@ private fun WaitingScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        BackBar(gameName(registry, waiting.gameType), onLeave)
+        BackBar(gameName(registry, waiting.gameType, waiting.variant), onLeave)
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
