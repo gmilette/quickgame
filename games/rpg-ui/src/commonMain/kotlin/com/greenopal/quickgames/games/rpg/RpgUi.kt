@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import com.greenopal.quickgames.core.model.GameDoc
 import com.greenopal.quickgames.core.model.GameStatus
 import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.ui.GameUi
+import com.greenopal.quickgames.core.ui.PixelImage
 import com.greenopal.quickgames.core.ui.PixelPalette
 import com.greenopal.quickgames.core.ui.rememberReplayState
 
@@ -71,13 +73,13 @@ object RpgUi : GameUi {
                 color = if (myTurn) PixelPalette.primary else PixelPalette.text
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroPanel("You", me, Modifier.weight(1f))
-                HeroPanel(names[opponentUid] ?: "Opponent", opponent, Modifier.weight(1f))
+                HeroPanel("You", me, mine = true, Modifier.weight(1f))
+                HeroPanel(names[opponentUid] ?: "Opponent", opponent, mine = false, Modifier.weight(1f))
             }
 
             val finalBattle = state.finalBattle
             if (finalBattle != null) {
-                key("final") { FinalBattlePanel(finalBattle, myUid, opponentUid, names) }
+                key("final") { FinalBattlePanel(finalBattle, me, opponent, myUid, opponentUid, names) }
             }
             val encounter = state.lastEncounter
             if (encounter != null) {
@@ -159,16 +161,22 @@ object RpgUi : GameUi {
     }
 
     @Composable
-    private fun HeroPanel(name: String, hero: Hero, modifier: Modifier) {
+    private fun HeroPanel(name: String, hero: Hero, mine: Boolean, modifier: Modifier) {
         val stats = Stats.effective(hero)
         val nextXp = RpgContent.xpThresholds.getOrNull(hero.level - 1)
         Column(modifier.background(PixelPalette.surface).padding(8.dp)) {
-            Text("$name  Lv ${hero.level}", style = MaterialTheme.typography.titleMedium, color = PixelPalette.secondary)
-            Text("HP ${hero.hp}/${hero.maxHp}", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                if (nextXp != null) "XP ${hero.xp}/$nextXp" else "XP ${hero.xp} (max level)",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!mine) HeroPortrait(hero, mine)
+                Column(Modifier.weight(1f)) {
+                    Text("$name  Lv ${hero.level}", style = MaterialTheme.typography.titleMedium, color = PixelPalette.secondary)
+                    Text("HP ${hero.hp}/${hero.maxHp}", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (nextXp != null) "XP ${hero.xp}/$nextXp" else "XP ${hero.xp} (max level)",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (mine) HeroPortrait(hero, mine)
+            }
             Text("Atk ${stats.attack}  Def ${stats.defense}  Agi ${stats.agility}", style = MaterialTheme.typography.bodyMedium)
             for (slot in RpgContent.slots) {
                 val item = hero.itemIn(slot)
@@ -189,11 +197,17 @@ object RpgUi : GameUi {
         }
     }
 
+    /** The hero in their current gear, on the inner edge of their panel so the two face each other. */
+    @Composable
+    private fun HeroPortrait(hero: Hero, mine: Boolean) {
+        PixelImage(HeroImages.get(hero, mine), Modifier.size(56.dp).background(PixelPalette.background))
+    }
+
     @Composable
     private fun Grid(state: RpgState, myUid: String, selected: Int?, enabled: Boolean, onSelect: (Int) -> Unit) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.border(2.dp, PixelPalette.surface)) {
             for (row in 0 until RpgContent.GRID_SIZE) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row {
                     for (col in 0 until RpgContent.GRID_SIZE) {
                         val square = state.squares[row * RpgContent.GRID_SIZE + col]
                         val monster = RpgContent.monstersById.getValue(square.monsterId)
@@ -202,37 +216,44 @@ object RpgUi : GameUi {
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .background(if (claimed) PixelPalette.background else PixelPalette.surface)
-                                .border(
-                                    width = 2.dp,
-                                    color = when {
-                                        square.id == selected -> PixelPalette.text
-                                        claimed -> PixelPalette.surface
-                                        else -> tierColor(square.tier)
-                                    }
-                                )
                                 .clickable(enabled = enabled && !claimed) { onSelect(square.id) },
                             contentAlignment = Alignment.Center
                         ) {
+                            PixelImage(TerrainImages[square.id], Modifier.fillMaxSize())
+                            if (claimed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+                            PixelImage(
+                                MonsterImages[monster.id],
+                                Modifier.fillMaxSize().padding(4.dp),
+                                alpha = if (claimed) 0.2f else 1f
+                            )
+                            if (square.id == selected) Box(Modifier.fillMaxSize().border(2.dp, PixelPalette.text))
                             if (claimed) {
                                 Text(
                                     if (square.claimedBy == myUid) "YOU" else "OPP",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = PixelPalette.text.copy(alpha = 0.35f)
+                                    color = PixelPalette.text.copy(alpha = 0.8f)
                                 )
                             } else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("T${square.tier}", style = MaterialTheme.typography.labelLarge, color = tierColor(square.tier))
-                                    Text(
-                                        monster.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
+                                TierPips(square.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** One small square per tier, in the tier's colour, so difficulty shows without the name. */
+    @Composable
+    private fun TierPips(tier: Int, modifier: Modifier) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            repeat(tier) {
+                Box(
+                    Modifier.size(8.dp)
+                        .background(PixelPalette.background)
+                        .padding(1.dp)
+                        .background(tierColor(tier))
+                )
             }
         }
     }
@@ -246,7 +267,21 @@ object RpgUi : GameUi {
 
     @Composable
     private fun MonsterPanel(monster: MonsterDef, winChance: Int) {
-        Column(Modifier.fillMaxWidth().background(PixelPalette.surface).padding(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().background(PixelPalette.surface).padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(Modifier.size(96.dp).background(PixelPalette.background).border(2.dp, tierColor(monster.tier))) {
+                PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
+                TierPips(monster.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
+            }
+            MonsterStats(monster, winChance, Modifier.weight(1f))
+        }
+    }
+
+    @Composable
+    private fun MonsterStats(monster: MonsterDef, winChance: Int, modifier: Modifier) {
+        Column(modifier) {
             Text(
                 "${monster.name}  (tier ${monster.tier})",
                 style = MaterialTheme.typography.titleMedium,
@@ -340,7 +375,14 @@ object RpgUi : GameUi {
     }
 
     @Composable
-    private fun FinalBattlePanel(battle: FinalBattle, myUid: String, opponentUid: String, names: Map<String, String>) {
+    private fun FinalBattlePanel(
+        battle: FinalBattle,
+        me: Hero,
+        opponent: Hero,
+        myUid: String,
+        opponentUid: String,
+        names: Map<String, String>
+    ) {
         val lines = battle.turns.map { turn ->
             val other = if (turn.actor == myUid) opponentUid else myUid
             turnLine(turn, names[turn.actor] ?: "Opponent", names[other] ?: "Opponent")
@@ -350,6 +392,15 @@ object RpgUi : GameUi {
             Modifier.fillMaxWidth().background(PixelPalette.surface).clickable { replay.skipToEnd() }.padding(8.dp)
         ) {
             Text("THE FINAL BATTLE", style = MaterialTheme.typography.titleMedium, color = PixelPalette.danger)
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PixelImage(HeroImages.get(me, mine = true), Modifier.size(72.dp))
+                Text("VS", style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary, modifier = Modifier.padding(horizontal = 12.dp))
+                PixelImage(HeroImages.get(opponent, mine = false), Modifier.size(72.dp))
+            }
             Text(
                 battle.startHp.entries.joinToString("   ") { (uid, hp) -> "${names[uid] ?: "Opponent"} HP $hp" },
                 style = MaterialTheme.typography.bodyMedium
