@@ -125,13 +125,14 @@ internal object RpgHeroArt {
 internal object HeroImages {
     private val cache = HashMap<String, ImageBitmap>()
 
-    fun get(hero: Hero, mine: Boolean): ImageBitmap {
+    /** [mine] picks the team colours; by default yours faces right and the opponent's faces left. */
+    fun get(hero: Hero, mine: Boolean, faceRight: Boolean = mine): ImageBitmap {
         val weapon = hero.itemIn(RpgContent.WEAPON)
         val armor = hero.itemIn(RpgContent.ARMOR)
         val charm = hero.itemIn(RpgContent.CHARM)
-        val key = "$mine:$weapon:$armor:$charm"
+        val key = "$mine:$faceRight:$weapon:$armor:$charm"
         return cache.getOrPut(key) {
-            val grid = RpgHeroArt.grid(weapon, armor, charm).let { if (mine) it else it.flipped() }.outlined()
+            val grid = RpgHeroArt.grid(weapon, armor, charm).let { if (faceRight) it else it.flipped() }.outlined()
             val palette = RpgHeroArt.palette(mine, weapon, armor)
             grid.toImageBitmap { c -> palette[c]?.let { Color(it) } }
         }

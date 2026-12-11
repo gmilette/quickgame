@@ -70,6 +70,26 @@ internal object RpgTerrainArt {
     }
 }
 
+/** Crossed swords marking a finished square, whose fight can be watched again. */
+internal object BattleIcon {
+    private val palette = mapOf(
+        's' to 0xFFE8ECF4, 'S' to 0xFF9AA0B4, 'g' to 0xFFF8D878, 'h' to 0xFF8A5A34, 'k' to 0xFF0B0B14
+    )
+
+    fun grid(): PixelGrid = PixelGrid(12).apply {
+        line(1, 1, 7, 7, 's')
+        line(2, 1, 7, 6, 'S')
+        line(10, 1, 4, 7, 's')
+        line(9, 1, 4, 6, 'S')
+        line(6, 9, 9, 6, 'g')
+        line(2, 6, 5, 9, 'g')
+        line(8, 8, 10, 10, 'h')
+        line(3, 8, 1, 10, 'h')
+    }.outlined()
+
+    val image: ImageBitmap by lazy { grid().toImageBitmap { c -> palette[c]?.let { Color(it) } } }
+}
+
 /** Terrain tiles as images, one per square, built on first use and kept. */
 internal object TerrainImages {
     private val cache = HashMap<Int, ImageBitmap>()

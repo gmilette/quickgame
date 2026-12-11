@@ -88,6 +88,19 @@ class RpgMonsterArtTest {
             paint(RpgTerrainArt.grid(i), RpgTerrainArt.palette, ox, oy, 0)
             val monster = RpgContent.monsters[(i * 5) % RpgContent.monsters.size]
             val art = RpgMonsterArt.byId.getValue(monster.id)
+            if (i % 4 == 0) {
+                // A finished square: darkened, faded monster, crossed swords in the corner.
+                for (y in 0 until side) for (x in 0 until side) sheet.blend(ox + x, oy + y, 0x73000000)
+                val faded = art.palette.mapValues { (_, argb) -> (argb and 0xFFFFFF) or 0x33000000 }
+                paint(art.grid(), faded, ox, oy, 8)
+                val icon = BattleIcon.grid()
+                val iconPalette = mapOf('s' to 0xFFE8ECF4, 'S' to 0xFF9AA0B4, 'g' to 0xFFF8D878, 'h' to 0xFF8A5A34, 'k' to 0xFF0B0B14)
+                for (y in 0 until 12 * 2) for (x in 0 until 12 * 2) {
+                    val c = icon[x / 2, y / 2]
+                    if (c != '.') sheet.blend(ox + side - 28 + x, oy + 4 + y, iconPalette.getValue(c))
+                }
+                continue
+            }
             paint(art.grid(), art.palette, ox, oy, 8)
             repeat(monster.tier) { p ->
                 for (y in 0 until 8) for (x in 0 until 8) {

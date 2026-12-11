@@ -5,6 +5,7 @@ import com.greenopal.quickgames.core.engine.GameRegistry
 import com.greenopal.quickgames.core.firebase.FirebaseClient
 import com.greenopal.quickgames.core.ui.App
 import com.greenopal.quickgames.core.ui.GameUiRegistry
+import com.greenopal.quickgames.core.ui.NameStore
 import com.greenopal.quickgames.games.homestead.HomesteadDefinition
 import com.greenopal.quickgames.games.homestead.HomesteadUi
 import com.greenopal.quickgames.games.spiceroad.SpiceRoadDefinition
@@ -17,6 +18,7 @@ import com.greenopal.quickgames.games.rps.RpsDefinition
 import com.greenopal.quickgames.games.rps.RpsUi
 import com.greenopal.quickgames.games.tictactoe.TicTacToeDefinition
 import com.greenopal.quickgames.games.tictactoe.TicTacToeUi
+import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIViewController
 
 fun mainViewController(): UIViewController {
@@ -26,6 +28,17 @@ fun mainViewController(): UIViewController {
     val uiRegistry = GameUiRegistry(listOf(TicTacToeUi, RpsUi, RpgUi, HomesteadUi, SpiceRoadUi, SquadUi))
     val client = FirebaseClient.create(useEmulators = false, emulatorHost = "127.0.0.1")
     return ComposeUIViewController {
-        App(registry, uiRegistry, client)
+        App(registry, uiRegistry, client, nameStore = UserDefaultsNameStore)
+    }
+}
+
+/** Keeps the player's display name in the app's user defaults. */
+private object UserDefaultsNameStore : NameStore {
+    private const val KEY = "displayName"
+
+    override fun load(): String? = NSUserDefaults.standardUserDefaults.stringForKey(KEY)?.takeIf { it.isNotBlank() }
+
+    override fun save(name: String) {
+        NSUserDefaults.standardUserDefaults.setObject(name, KEY)
     }
 }

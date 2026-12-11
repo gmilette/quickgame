@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,15 +18,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.greenopal.quickgames.core.engine.SeededRng
 import com.greenopal.quickgames.core.model.GameDoc
@@ -36,7 +39,7 @@ import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.ui.GameUi
 import com.greenopal.quickgames.core.ui.PixelImage
 import com.greenopal.quickgames.core.ui.PixelPalette
-import com.greenopal.quickgames.core.ui.rememberReplayState
+import kotlinx.coroutines.delay
 
 private const val REPLAY_STEP_MILLIS = 450L
 private const val WIN_CHANCE_SAMPLES = 200
@@ -72,58 +75,96 @@ object RpgUi : GameUi {
                 style = MaterialTheme.typography.titleMedium,
                 color = if (myTurn) PixelPalette.primary else PixelPalette.text
             )
+            // Picked boons and loot count straight away: your panel shows the hero with them applied.
+            val boonsPicked = me.pendingOffers.isNotEmpty() && boonChoices.size == me.pendingOffers.size
+            val shownMe = remember(me, boonChoices, lootDecision) {
+                var hero = me
+                if (boonsPicked) {
+                    hero = Progression.applyBoons(hero, me.pendingOffers.indices.map { boonChoices.getValue(it) })
+                        .copy(pendingOffers = emptyList())
+                }
+                if (lootDecision != null) hero = Progression.resolveLoot(hero, lootDecision, SeededRng(1L))
+                hero
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroPanel("You", me, mine = true, Modifier.weight(1f))
+                HeroPanel("You", shownMe, mine = true, Modifier.weight(1f))
                 HeroPanel(names[opponentUid] ?: "Opponent", opponent, mine = false, Modifier.weight(1f))
             }
 
             val finalBattle = state.finalBattle
             if (finalBattle != null) {
-                key("final") { FinalBattlePanel(finalBattle, me, opponent, myUid, opponentUid, names) }
-            }
-            val encounter = state.lastEncounter
-            if (encounter != null) {
-                key(encounter.pickIndex) { EncounterPanel(encounter, names) }
+                key("final") { FinalBattleScene(finalBattle, me, opponent, myUid, names) }
             }
 
-            if (state.phase == "hunt" && game.status == GameStatus.ACTIVE) {
-                if (myTurn) {
-                    me.pendingOffers.forEachIndexed { index, offer ->
-                        BoonOffer(offer, boonChoices[index]) { boonChoices = boonChoices + (index to it) }
-                    }
-                    me.pendingLoot?.let { loot ->
-                        LootChoice(me, loot, lootDecision) { lootDecision = it }
-                    }
+            // Your own new fights play over the map as they come in, one after another. The
+            // opponent's don't play by themselves; tap a finished square to watch its fight.
+            val encounter = state.lastEncounter
+            val pickAtOpen = remember { encounter?.pickIndex }
+            var fightQueue by remember { mutableStateOf(listOf<Encounter>()) }
+            LaunchedEffect(encounter?.pickIndex) {
+                if (encounter != null && encounter.uid == myUid && encounter.pickIndex != pickAtOpen &&
+                    fightQueue.none { it.pickIndex == encounter.pickIndex }
+                ) {
+                    fightQueue = fightQueue + encounter
                 }
-                Grid(state, myUid, selected, enabled = myTurn && !submitted) { selected = it }
+            }
+            val playing = fightQueue.firstOrNull()
+
+            if (state.phase == "hunt" && game.status == GameStatus.ACTIVE) {
+                // After your fight, pop-ups over the map ask for each level-up boon, then what to do
+                // with any loot. Each closes as soon as you choose.
+                val nextOffer = me.pendingOffers.indices.firstOrNull { it !in boonChoices }
+                val lootToDecide = me.pendingLoot?.takeIf { lootDecision == null }
                 val square = selected?.let { state.squares[it] }
-                if (square != null) {
-                    val monster = RpgContent.monstersById.getValue(square.monsterId)
-                    val preview = remember(me, boonChoices, lootDecision, choicesComplete) {
-                        if (choicesComplete) previewHero(me, boonChoices, lootDecision) else me
+                if (myTurn && square == null && playing == null && nextOffer == null && lootToDecide == null) {
+                    Text(
+                        "Tap a monster to attack it, or a finished square to watch its fight.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Box(Modifier.fillMaxWidth()) {
+                    Grid(
+                        state, myUid, selected,
+                        enabled = myTurn && !submitted,
+                        onReplay = { id -> state.encounterOn(id)?.let { fightQueue = listOf(it) } }
+                    ) { selected = it }
+                    if (playing != null) {
+                        key(playing.pickIndex) {
+                            EncounterScene(playing, state, myUid, names, Modifier.matchParentSize()) {
+                                fightQueue = fightQueue.drop(1)
+                            }
+                        }
+                    } else if (myTurn && nextOffer != null) {
+                        BoonPopup(
+                            offer = me.pendingOffers[nextOffer],
+                            remaining = me.pendingOffers.size - boonChoices.size,
+                            modifier = Modifier.matchParentSize()
+                        ) { boonChoices = boonChoices + (nextOffer to it) }
+                    } else if (myTurn && lootToDecide != null) {
+                        LootPopup(me, lootToDecide, Modifier.matchParentSize()) { lootDecision = it }
+                    } else if (square != null) {
+                        val monster = RpgContent.monstersById.getValue(square.monsterId)
+                        val preview = remember(me, boonChoices, lootDecision, choicesComplete) {
+                            if (choicesComplete) previewHero(me, boonChoices, lootDecision) else me
+                        }
+                        val winChance = remember(preview, monster) { winChance(preview, monster) }
+                        AttackPopup(
+                            monster = monster,
+                            winChance = winChance,
+                            blockedReason = if (me.pendingLoot != null && lootDecision == null) "Decide on your loot first" else null,
+                            submitted = submitted,
+                            modifier = Modifier.matchParentSize(),
+                            onBack = { selected = null }
+                        ) {
+                            submitted = true
+                            val turn = HuntTurn(
+                                squareId = square.id,
+                                boonChoices = me.pendingOffers.indices.map { boonChoices.getValue(it) },
+                                lootDecision = if (me.pendingLoot != null) lootDecision else null
+                            )
+                            onSubmit(RpgJson.json.encodeToString(turn))
+                        }
                     }
-                    val winChance = remember(preview, monster) { winChance(preview, monster) }
-                    MonsterPanel(monster, winChance)
-                    ActionButton(
-                        label = when {
-                            submitted -> "FIGHTING..."
-                            !choicesComplete -> "MAKE YOUR CHOICES ABOVE FIRST"
-                            else -> "ATTACK ${monster.name.uppercase()}"
-                        },
-                        enabled = myTurn && choicesComplete && !submitted,
-                        selected = false,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        submitted = true
-                        val turn = HuntTurn(
-                            squareId = square.id,
-                            boonChoices = me.pendingOffers.indices.map { boonChoices.getValue(it) },
-                            lootDecision = if (me.pendingLoot != null) lootDecision else null
-                        )
-                        onSubmit(RpgJson.json.encodeToString(turn))
-                    }
-                } else if (myTurn) {
-                    Text("Tap a square to see the monster.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -136,7 +177,7 @@ object RpgUi : GameUi {
             game.status == GameStatus.FORFEITED -> "Forfeited - you lose"
             state.winner == myUid -> "You won the final battle!"
             state.winner != null -> "$opponentName won the final battle"
-            myTurn -> "Your pick - $picksLeft picks left before the final battle"
+            myTurn -> if (picksLeft == 1) "1 pick left" else "$picksLeft picks left"
             else -> "Waiting for $opponentName - $picksLeft picks left"
         }
     }
@@ -203,8 +244,19 @@ object RpgUi : GameUi {
         PixelImage(HeroImages.get(hero, mine), Modifier.size(56.dp).background(PixelPalette.background))
     }
 
+    /**
+     * The hunt map. Tapping an open square picks its monster (on your turn, when [enabled]);
+     * tapping a finished square, marked with crossed swords, replays its fight at any time.
+     */
     @Composable
-    private fun Grid(state: RpgState, myUid: String, selected: Int?, enabled: Boolean, onSelect: (Int) -> Unit) {
+    private fun Grid(
+        state: RpgState,
+        myUid: String,
+        selected: Int?,
+        enabled: Boolean,
+        onReplay: (Int) -> Unit,
+        onSelect: (Int) -> Unit
+    ) {
         Column(Modifier.border(2.dp, PixelPalette.surface)) {
             for (row in 0 until RpgContent.GRID_SIZE) {
                 Row {
@@ -216,7 +268,9 @@ object RpgUi : GameUi {
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .clickable(enabled = enabled && !claimed) { onSelect(square.id) },
+                                .clickable(enabled = claimed || enabled) {
+                                    if (claimed) onReplay(square.id) else onSelect(square.id)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             PixelImage(TerrainImages[square.id], Modifier.fillMaxSize())
@@ -228,6 +282,7 @@ object RpgUi : GameUi {
                             )
                             if (square.id == selected) Box(Modifier.fillMaxSize().border(2.dp, PixelPalette.text))
                             if (claimed) {
+                                PixelImage(BattleIcon.image, Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp))
                                 Text(
                                     if (square.claimedBy == myUid) "YOU" else "OPP",
                                     style = MaterialTheme.typography.labelMedium,
@@ -265,17 +320,47 @@ object RpgUi : GameUi {
         else -> PixelPalette.danger
     }
 
+    /**
+     * The monster you tapped, over the map: portrait, stats, reward and your chance to win, with
+     * ATTACK and BACK. [blockedReason] explains why you can't attack yet.
+     */
     @Composable
-    private fun MonsterPanel(monster: MonsterDef, winChance: Int) {
-        Row(
-            Modifier.fillMaxWidth().background(PixelPalette.surface).padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+    private fun AttackPopup(
+        monster: MonsterDef,
+        winChance: Int,
+        blockedReason: String?,
+        submitted: Boolean,
+        modifier: Modifier,
+        onBack: () -> Unit,
+        onAttack: () -> Unit
+    ) {
+        Column(
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, tierColor(monster.tier))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
-            Box(Modifier.size(96.dp).background(PixelPalette.background).border(2.dp, tierColor(monster.tier))) {
-                PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
-                TierPips(monster.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(96.dp).background(PixelPalette.surface).border(2.dp, tierColor(monster.tier))) {
+                    PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
+                    TierPips(monster.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
+                }
+                MonsterStats(monster, winChance, Modifier.weight(1f))
             }
-            MonsterStats(monster, winChance, Modifier.weight(1f))
+            if (blockedReason != null) {
+                Text(blockedReason, style = MaterialTheme.typography.bodyMedium, color = PixelPalette.secondary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("BACK", enabled = !submitted, selected = false, modifier = Modifier.weight(1f), onClick = onBack)
+                ActionButton(
+                    if (submitted) "FIGHTING..." else "ATTACK",
+                    enabled = blockedReason == null && !submitted,
+                    selected = false,
+                    modifier = Modifier.weight(2f),
+                    onClick = onAttack
+                )
+            }
         }
     }
 
@@ -303,128 +388,318 @@ object RpgUi : GameUi {
         }
     }
 
+    /** A level-up offer over the map. Tapping a boon picks it and closes the pop-up. */
     @Composable
-    private fun BoonOffer(offer: List<String>, chosen: String?, onChoose: (String) -> Unit) {
-        Column(Modifier.fillMaxWidth().background(PixelPalette.surface).padding(8.dp)) {
-            Text("LEVEL UP! Choose a boon (also heals you fully)", style = MaterialTheme.typography.labelLarge, color = PixelPalette.secondary)
-            Spacer(Modifier.height(6.dp))
+    private fun BoonPopup(offer: List<String>, remaining: Int, modifier: Modifier, onChoose: (String) -> Unit) {
+        Column(
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, PixelPalette.secondary)
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            Text("LEVEL UP!", style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary)
+            Text(
+                "Choose a boon. Levelling up also heals you fully." +
+                    if (remaining > 1) "\n$remaining boons to choose." else "",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
             for (boonId in offer) {
                 val boon = RpgContent.boonsById.getValue(boonId)
                 ActionButton(
                     label = "${boon.name}: ${boon.description}",
                     enabled = true,
-                    selected = chosen == boonId,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    selected = false,
+                    modifier = Modifier.fillMaxWidth()
                 ) { onChoose(boonId) }
             }
         }
     }
 
+    /** Loot found in the last fight, over the map. Tapping EQUIP or SELL decides and closes it. */
     @Composable
-    private fun LootChoice(hero: Hero, loot: Item, decision: String?, onDecide: (String) -> Unit) {
+    private fun LootPopup(hero: Hero, loot: Item, modifier: Modifier, onDecide: (String) -> Unit) {
         val slot = RpgContent.itemsById.getValue(loot.archetype).slot
         val current = hero.itemIn(slot)
-        Column(Modifier.fillMaxWidth().background(PixelPalette.surface).padding(8.dp)) {
-            Text("LOOT: keep or swap?", style = MaterialTheme.typography.labelLarge, color = PixelPalette.secondary)
-            Text("Found: ${RpgContent.itemLabel(loot)} (${RpgContent.itemEffects(loot)})", style = MaterialTheme.typography.bodyMedium)
-            if (current != null) {
-                Text(
-                    "Wearing: ${RpgContent.itemLabel(current)} (${RpgContent.itemEffects(current)})",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val oldXp = current?.let { RpgContent.convertXpByTier[it.tier - 1] } ?: 0
-                ActionButton("EQUIP (+$oldXp XP for old)", true, decision == "EQUIP", Modifier.weight(1f)) { onDecide("EQUIP") }
-                ActionButton(
-                    "SELL (+${RpgContent.convertXpByTier[loot.tier - 1]} XP)",
-                    true,
-                    decision == "CONVERT",
-                    Modifier.weight(1f)
-                ) { onDecide("CONVERT") }
-            }
+        Column(
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, PixelPalette.secondary)
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            Text("LOOT!", style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary)
+            Text(
+                "Found ${RpgContent.itemLabel(loot)}\n${RpgContent.itemEffects(loot)}",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                if (current != null) {
+                    "Wearing ${RpgContent.itemLabel(current)}\n${RpgContent.itemEffects(current)}"
+                } else {
+                    "Nothing in this slot yet"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = PixelPalette.text.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center
+            )
+            val oldXp = current?.let { RpgContent.convertXpByTier[it.tier - 1] } ?: 0
+            ActionButton(
+                if (current != null) "EQUIP (old one sold for +$oldXp XP)" else "EQUIP",
+                enabled = true,
+                selected = false,
+                modifier = Modifier.fillMaxWidth()
+            ) { onDecide("EQUIP") }
+            ActionButton(
+                "SELL IT (+${RpgContent.convertXpByTier[loot.tier - 1]} XP)",
+                enabled = true,
+                selected = false,
+                modifier = Modifier.fillMaxWidth()
+            ) { onDecide("CONVERT") }
         }
     }
 
+    /** One side of a battle scene. */
+    private class Fighter(val name: String, val image: ImageBitmap, val maxHp: Int, val startHp: Int)
+
+    /** The last hunt fight, played over the map: hero on the left, monster on the right. */
     @Composable
-    private fun EncounterPanel(encounter: Encounter, names: Map<String, String>) {
+    private fun EncounterScene(
+        encounter: Encounter,
+        state: RpgState,
+        myUid: String,
+        names: Map<String, String>,
+        modifier: Modifier,
+        onClose: () -> Unit
+    ) {
         val monster = RpgContent.monstersById.getValue(encounter.monsterId)
         val heroName = names[encounter.uid] ?: "Opponent"
+        val hero = state.heroes.getValue(encounter.uid)
         val lines = encounter.turns.map { turn ->
             val actor = if (turn.actor == MONSTER_ACTOR) monster.name else heroName
             val target = if (turn.actor == MONSTER_ACTOR) heroName else monster.name
             turnLine(turn, actor, target)
         }
-        val replay = rememberReplayState(lines.size, REPLAY_STEP_MILLIS)
-        Column(
-            Modifier.fillMaxWidth().background(PixelPalette.surface).clickable { replay.skipToEnd() }.padding(8.dp)
-        ) {
-            Text(
-                "$heroName vs ${monster.name} (tier ${monster.tier})",
-                style = MaterialTheme.typography.labelLarge,
-                color = PixelPalette.secondary
-            )
-            BattleLines(lines, replay.index)
-            if (replay.finished) {
-                Text(encounterSummary(encounter, heroName), style = MaterialTheme.typography.bodyLarge, color = resultColor(encounter.won))
-            } else {
-                Text("tap to skip", style = MaterialTheme.typography.labelMedium, color = PixelPalette.text.copy(alpha = 0.5f))
-            }
-        }
+        BattleScene(
+            title = "$heroName vs ${monster.name}",
+            left = Fighter(
+                heroName, HeroImages.get(hero, mine = encounter.uid == myUid, faceRight = true),
+                encounter.heroMaxHp, encounter.heroStartHp
+            ),
+            right = Fighter(monster.name, MonsterImages[monster.id], monster.maxHp, monster.maxHp),
+            leftActs = { it.actor != MONSTER_ACTOR },
+            turns = encounter.turns,
+            lines = lines,
+            result = encounterSummary(encounter, heroName),
+            won = encounter.won,
+            modifier = modifier,
+            onClose = onClose
+        )
     }
 
+    /** The final battle, in place of the map once the hunt is over: you on the left. */
     @Composable
-    private fun FinalBattlePanel(
-        battle: FinalBattle,
-        me: Hero,
-        opponent: Hero,
-        myUid: String,
-        opponentUid: String,
-        names: Map<String, String>
-    ) {
+    private fun FinalBattleScene(battle: FinalBattle, me: Hero, opponent: Hero, myUid: String, names: Map<String, String>) {
+        val opponentUid = battle.startHp.keys.firstOrNull { it != myUid } ?: myUid
         val lines = battle.turns.map { turn ->
             val other = if (turn.actor == myUid) opponentUid else myUid
             turnLine(turn, names[turn.actor] ?: "Opponent", names[other] ?: "Opponent")
         }
-        val replay = rememberReplayState(lines.size, REPLAY_STEP_MILLIS)
-        Column(
-            Modifier.fillMaxWidth().background(PixelPalette.surface).clickable { replay.skipToEnd() }.padding(8.dp)
-        ) {
-            Text("THE FINAL BATTLE", style = MaterialTheme.typography.titleMedium, color = PixelPalette.danger)
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PixelImage(HeroImages.get(me, mine = true), Modifier.size(72.dp))
-                Text("VS", style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary, modifier = Modifier.padding(horizontal = 12.dp))
-                PixelImage(HeroImages.get(opponent, mine = false), Modifier.size(72.dp))
+        val won = battle.winner == myUid
+        BattleScene(
+            title = "THE FINAL BATTLE",
+            left = Fighter("You", HeroImages.get(me, mine = true), me.maxHp, battle.startHp[myUid] ?: me.maxHp),
+            right = Fighter(
+                names[opponentUid] ?: "Opponent", HeroImages.get(opponent, mine = false),
+                opponent.maxHp, battle.startHp[opponentUid] ?: opponent.maxHp
+            ),
+            leftActs = { it.actor == myUid },
+            turns = battle.turns,
+            lines = lines,
+            result = if (won) "You are victorious!" else "${names[battle.winner] ?: "Opponent"} is victorious.",
+            won = won,
+            modifier = Modifier.fillMaxWidth(),
+            onClose = null
+        )
+    }
+
+    /** Whether fights play themselves. Off: each tap plays one round. Kept for the whole session. */
+    private var autoBattle by mutableStateOf(false)
+
+    /**
+     * Plays a fight: both portraits with HP bars that drop as hits land, the one hit flashing red,
+     * and the latest two lines of the log. With AUTO off, each tap plays a round (both sides act
+     * once); with AUTO on, it plays itself and a tap skips to the end. Once it has ended, tap to
+     * close (when [onClose] is given).
+     */
+    @Composable
+    private fun BattleScene(
+        title: String,
+        left: Fighter,
+        right: Fighter,
+        leftActs: (BattleTurn) -> Boolean,
+        turns: List<BattleTurn>,
+        lines: List<String>,
+        result: String,
+        won: Boolean,
+        modifier: Modifier,
+        onClose: (() -> Unit)?
+    ) {
+        var shown by remember { mutableIntStateOf(0) }
+        // Where the last step started, so every hit in a round flashes.
+        var stepStart by remember { mutableIntStateOf(0) }
+        val finished = shown >= turns.size
+        LaunchedEffect(autoBattle) {
+            while (autoBattle && shown < turns.size) {
+                delay(REPLAY_STEP_MILLIS)
+                stepStart = shown
+                shown += 1
             }
-            Text(
-                battle.startHp.entries.joinToString("   ") { (uid, hp) -> "${names[uid] ?: "Opponent"} HP $hp" },
-                style = MaterialTheme.typography.bodyMedium
-            )
-            BattleLines(lines, replay.index)
-            if (replay.finished) {
-                val won = battle.winner == myUid
-                Text(
-                    if (won) "You are victorious!" else "${names[battle.winner] ?: "Opponent"} is victorious.",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = resultColor(won)
-                )
+        }
+        fun nextRound() {
+            var end = shown
+            var leftActed = false
+            var rightActed = false
+            while (end < turns.size && !(leftActed && rightActed)) {
+                if (leftActs(turns[end])) leftActed = true else rightActed = true
+                end++
+            }
+            stepStart = shown
+            shown = end
+        }
+        var leftHp = left.startHp
+        var rightHp = right.startHp
+        for (turn in turns.take(shown)) {
+            if (leftActs(turn)) {
+                leftHp = turn.actorHp
+                rightHp = turn.targetHp
             } else {
-                Text("tap to skip", style = MaterialTheme.typography.labelMedium, color = PixelPalette.text.copy(alpha = 0.5f))
+                rightHp = turn.actorHp
+                leftHp = turn.targetHp
+            }
+        }
+        val hits = if (finished) emptyList() else turns.subList(stepStart, shown).filter { it.kind != "herb" && it.damage > 0 }
+        val leftHit = hits.any { !leftActs(it) }
+        val rightHit = hits.any { leftActs(it) }
+        Column(
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, PixelPalette.secondary)
+                .clickable {
+                    when {
+                        finished -> onClose?.invoke()
+                        autoBattle -> {
+                            stepStart = turns.size
+                            shown = turns.size
+                        }
+                        else -> nextRound()
+                    }
+                }
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = PixelPalette.secondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FighterCard(left, leftHp, hit = leftHit, Modifier.weight(1f))
+                Text(
+                    "VS",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PixelPalette.secondary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                FighterCard(right, rightHp, hit = rightHit, Modifier.weight(1f))
+            }
+            // Every slot below keeps the same height from the first hit to the end, so the scene
+            // never changes size: the log is always 3 lines, the result space is held until the end.
+            Text(
+                lines.take(shown).takeLast(2).joinToString("\n"),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                minLines = 3,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                if (finished) result else "",
+                style = MaterialTheme.typography.bodyLarge,
+                color = resultColor(won),
+                textAlign = TextAlign.Center,
+                minLines = 3,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        !finished && autoBattle -> "tap to skip"
+                        !finished && shown == 0 -> "tap to fight a round"
+                        !finished -> "tap for the next round"
+                        onClose != null -> "tap to close"
+                        else -> ""
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PixelPalette.text.copy(alpha = 0.5f),
+                    modifier = Modifier.weight(1f)
+                )
+                AutoCheckbox()
             }
         }
     }
 
+    /** The AUTO tick box in the corner of a battle. */
     @Composable
-    private fun BattleLines(lines: List<String>, shown: Int) {
-        for (line in lines.take(shown).takeLast(6)) {
-            Text(line, style = MaterialTheme.typography.bodyMedium)
+    private fun AutoCheckbox() {
+        Row(
+            Modifier.clickable { autoBattle = !autoBattle }.padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                Modifier.size(18.dp).border(2.dp, PixelPalette.secondary).padding(4.dp)
+                    .background(if (autoBattle) PixelPalette.secondary else Color.Transparent)
+            )
+            Text("AUTO", style = MaterialTheme.typography.labelLarge)
         }
     }
+
+    @Composable
+    private fun FighterCard(fighter: Fighter, hp: Int, hit: Boolean, modifier: Modifier) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(72.dp)) {
+                PixelImage(fighter.image, Modifier.fillMaxSize())
+                if (hit) Box(Modifier.fillMaxSize().background(PixelPalette.danger.copy(alpha = 0.35f)))
+            }
+            Text(fighter.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            val fraction = (hp.coerceAtLeast(0).toFloat() / fighter.maxHp).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(8.dp).background(PixelPalette.surface)) {
+                Box(
+                    Modifier.fillMaxWidth(fraction).height(8.dp).background(
+                        when {
+                            fraction > 0.6f -> PixelPalette.primary
+                            fraction > 0.3f -> PixelPalette.secondary
+                            else -> PixelPalette.danger
+                        }
+                    )
+                )
+            }
+            Text("HP ${hp.coerceAtLeast(0)}/${fighter.maxHp}", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
 
     private fun resultColor(won: Boolean): Color = if (won) PixelPalette.primary else PixelPalette.danger
 
@@ -449,7 +724,7 @@ object RpgUi : GameUi {
             append("Victory! +${encounter.xpGained} XP.")
             encounter.dropItem?.let { item ->
                 append(" Found ${RpgContent.itemLabel(item)}")
-                append(if (encounter.autoEquipped) " (equipped)." else " (decide next turn).")
+                append(if (encounter.autoEquipped) " (equipped)." else ".")
             }
             if (encounter.dropHerb) append(" Found an herb.")
             if (encounter.herbUsedAfter) append(" Ate an herb.")

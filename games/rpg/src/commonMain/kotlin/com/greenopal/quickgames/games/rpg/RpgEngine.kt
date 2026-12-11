@@ -136,7 +136,13 @@ object RpgEngine : GameEngine {
         val heroes = state.heroes + (playerId to hero)
         val squares = state.squares.map { if (it.id == square.id) it.copy(claimedBy = playerId) else it }
         val pickIndex = state.pickIndex + 1
-        var next = state.copy(pickIndex = pickIndex, squares = squares, heroes = heroes, lastEncounter = encounter)
+        var next = state.copy(
+            pickIndex = pickIndex,
+            squares = squares,
+            heroes = heroes,
+            lastEncounter = encounter,
+            encounters = state.encounters + encounter
+        )
 
         if (pickIndex >= RpgContent.TOTAL_PICKS) {
             next = runFinalBattle(next, rng)

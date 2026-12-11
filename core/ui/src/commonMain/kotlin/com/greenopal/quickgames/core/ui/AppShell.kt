@@ -77,6 +77,7 @@ fun App(
     client: PlatformClient,
     resumeCount: Int = 0,
     openGameRequest: OpenGameRequest? = null,
+    nameStore: NameStore = NameStore.None,
     onSignedIn: (String) -> Unit = {}
 ) {
     QuickGamesTheme {
@@ -96,7 +97,7 @@ fun App(
             if (currentUid == null) {
                 CenteredMessage("Signing in...")
             } else {
-                SignedInApp(registry, uiRegistry, client, currentUid, resumeCount, openGameRequest)
+                SignedInApp(registry, uiRegistry, client, nameStore, currentUid, resumeCount, openGameRequest)
             }
         }
     }
@@ -107,19 +108,30 @@ private fun SignedInApp(
     registry: GameRegistry,
     uiRegistry: GameUiRegistry,
     client: PlatformClient,
+    nameStore: NameStore,
     uid: String,
     resumeCount: Int,
     openGameRequest: OpenGameRequest?
 ) {
     val scope = rememberCoroutineScope()
-    var nameLoaded by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf<String?>(null) }
+    val storedName = remember { nameStore.load() }
+    var nameLoaded by remember { mutableStateOf(storedName != null) }
+    var name by remember { mutableStateOf(storedName) }
+    // The name on the device shows straight away and wins; the server copy only fills it in when
+    // the device has none, and is brought up to date when it differs (for example a new account).
     LaunchedEffect(uid) {
-        name = runCatching { client.loadDisplayName(uid) }.getOrNull()
+        val remote = runCatching { client.loadDisplayName(uid) }.getOrNull()
+        if (storedName == null) {
+            name = remote
+            remote?.let { nameStore.save(it) }
+        } else if (remote != storedName) {
+            runCatching { client.saveDisplayName(uid, storedName) }
+        }
         nameLoaded = true
     }
     val saveName: (String) -> Unit = { newName ->
         name = newName
+        nameStore.save(newName)
         scope.launch { runCatching { client.saveDisplayName(uid, newName) } }
     }
 

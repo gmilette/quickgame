@@ -106,9 +106,14 @@ data class RpgState(
     val lastEncounter: Encounter?,
     val finalBattle: FinalBattle?,
     val winner: String?,
-    val winReason: String?
+    val winReason: String?,
+    /** Every hunt fight so far, oldest first, so any finished square can be replayed. */
+    val encounters: List<Encounter> = emptyList()
 ) {
     fun activePlayer(): String? = draftOrder.getOrNull(pickIndex)
+
+    /** The fight fought on [squareId], if it has been fought. */
+    fun encounterOn(squareId: Int): Encounter? = encounters.lastOrNull { it.squareId == squareId }
 }
 
 @Serializable
