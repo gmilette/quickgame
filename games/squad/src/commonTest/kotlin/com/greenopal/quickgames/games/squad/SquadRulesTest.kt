@@ -125,6 +125,31 @@ class SquadRulesTest {
     }
 
     @Test
+    fun aTurnCanBePlayedAnOrderAtATime() {
+        val s = state(SquadContent.RAID, unit(0, a, 4, 9, 0), unit(1, b, 4, 5, 4, ap = 0))
+        fun part(state: SquadState, vararg orders: Order, end: Boolean = false) =
+            SquadRules.play(state, a, SquadTurn(orders.toList(), end = end), SeededRng(1))
+
+        // The walk stops where the enemy comes into view, and the turn stays with the same player.
+        val walked = part(s, move(0, 6), move(0, 0), move(0, 0))
+        assertEquals(s.turn, walked.turn)
+        assertEquals(3 to 8, walked.unit(0)!!.let { it.x to it.y })
+        assertNotNull(SquadRules.view(walked, a).unit(1), "the enemy shows up straight away")
+        assertEquals(0, walked.unit(1)!!.ap, "the opponent's AP is not refilled mid-turn")
+
+        // Now they can shoot it in the same turn.
+        val shot = part(walked, Order(0, OrderType.SNAP, target = 1))
+        assertEquals(s.turn, shot.turn)
+        assertTrue(shot.events.any { it.kind == EventKind.SHOT && !it.reaction && it.unit == 0 })
+        assertTrue(shot.events.any { it.kind == EventKind.HALT }, "earlier events of the turn are kept")
+
+        val ended = part(shot, end = true)
+        assertEquals(s.turn + 1, ended.turn)
+        assertEquals(ended.unit(1)!!.stats.ap, ended.unit(1)!!.ap)
+        assertEquals(listOf("noOrders"), SquadRules.errors(s, a, SquadTurn(emptyList(), end = false)))
+    }
+
+    @Test
     fun ordersThatCannotRunAreSkippedAndTheRestContinue() {
         val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, a, 3, 8, 0), unit(2, b, 8, 0, 0))
         val after = play(s, move(0, 3), move(0, 2), Order(0, OrderType.SNAP, target = 2), move(1, 0))

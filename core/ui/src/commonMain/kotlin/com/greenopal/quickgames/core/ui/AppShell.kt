@@ -24,6 +24,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,7 +79,23 @@ fun App(
     resumeCount: Int = 0,
     openGameRequest: OpenGameRequest? = null,
     nameStore: NameStore = NameStore.None,
+    settings: Settings = Settings.None,
     onSignedIn: (String) -> Unit = {}
+) {
+    CompositionLocalProvider(LocalSettings provides settings) {
+        Shell(registry, uiRegistry, client, resumeCount, openGameRequest, nameStore, onSignedIn)
+    }
+}
+
+@Composable
+private fun Shell(
+    registry: GameRegistry,
+    uiRegistry: GameUiRegistry,
+    client: PlatformClient,
+    resumeCount: Int,
+    openGameRequest: OpenGameRequest?,
+    nameStore: NameStore,
+    onSignedIn: (String) -> Unit
 ) {
     QuickGamesTheme {
         Box(

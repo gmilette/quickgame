@@ -37,6 +37,7 @@ import com.greenopal.quickgames.core.model.GameDoc
 import com.greenopal.quickgames.core.model.GameStatus
 import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.ui.GameUi
+import com.greenopal.quickgames.core.ui.LocalSettings
 import com.greenopal.quickgames.core.ui.PixelImage
 import com.greenopal.quickgames.core.ui.PixelPalette
 import kotlinx.coroutines.delay
@@ -527,8 +528,8 @@ object RpgUi : GameUi {
         )
     }
 
-    /** Whether fights play themselves. Off: each tap plays one round. Kept for the whole session. */
-    private var autoBattle by mutableStateOf(false)
+    /** The stored AUTO tick box: whether fights play themselves. Off, each tap plays one round. */
+    private const val AUTO_BATTLE_KEY = "rpg.autoBattle"
 
     /**
      * Plays a fight: both portraits with HP bars that drop as hits land, the one hit flashing red,
@@ -549,6 +550,8 @@ object RpgUi : GameUi {
         modifier: Modifier,
         onClose: (() -> Unit)?
     ) {
+        val settings = LocalSettings.current
+        var autoBattle by remember { mutableStateOf(settings.getBoolean(AUTO_BATTLE_KEY, false)) }
         var shown by remember { mutableIntStateOf(0) }
         // Where the last step started, so every hit in a round flashes.
         var stepStart by remember { mutableIntStateOf(0) }
@@ -655,16 +658,19 @@ object RpgUi : GameUi {
                     color = PixelPalette.text.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1f)
                 )
-                AutoCheckbox()
+                AutoCheckbox(autoBattle) {
+                    autoBattle = !autoBattle
+                    settings.putBoolean(AUTO_BATTLE_KEY, autoBattle)
+                }
             }
         }
     }
 
     /** The AUTO tick box in the corner of a battle. */
     @Composable
-    private fun AutoCheckbox() {
+    private fun AutoCheckbox(autoBattle: Boolean, onToggle: () -> Unit) {
         Row(
-            Modifier.clickable { autoBattle = !autoBattle }.padding(4.dp),
+            Modifier.clickable(onClick = onToggle).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {

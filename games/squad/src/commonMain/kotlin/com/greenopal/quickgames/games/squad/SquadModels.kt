@@ -133,9 +133,13 @@ object OrderType {
     val all = shots + withDir + THROW
 }
 
-/** A whole turn: every order for every unit, run in list order. */
+/**
+ * Orders run in list order. With [end] true (the default, as the bot sends) this is the rest of the
+ * turn and the turn passes; with [end] false the orders run straight away and the same player
+ * carries on, so the screen can show what they now see before they give the next order.
+ */
 @Serializable
-data class SquadTurn(val orders: List<Order>)
+data class SquadTurn(val orders: List<Order>, val end: Boolean = true)
 
 object SquadJson {
     val json = Json {

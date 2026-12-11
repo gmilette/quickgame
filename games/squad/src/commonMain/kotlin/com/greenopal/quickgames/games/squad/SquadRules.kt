@@ -90,6 +90,7 @@ object SquadRules {
         if (state.complete) return listOf("gameOver")
         if (state.activePlayer() != uid) return listOf("notYourTurn")
         if (turn.orders.size > SquadContent.MAX_ORDERS) return listOf("tooManyOrders")
+        if (!turn.end && turn.orders.isEmpty()) return listOf("noOrders")
         val grid = Grid(state)
         val errors = mutableListOf<String>()
         for (order in turn.orders) {
@@ -111,7 +112,7 @@ object SquadRules {
     fun play(state: SquadState, uid: String, turn: SquadTurn, rng: SeededRng): SquadState {
         val sim = Sim(state, uid, rng)
         turn.orders.forEach { sim.run(it) }
-        return sim.finishTurn()
+        return sim.finish(endTurn = turn.end)
     }
 
     /**
@@ -500,11 +501,17 @@ private class Sim(private val start: SquadState, private val mover: String, priv
 
     fun snapshot(): SquadState = start.copy(units = units.toList(), cores = cores.toList())
 
-    fun finishTurn(): SquadState {
+    /**
+     * Ends this submission: grenades thrown in it go off, and if [endTurn] the centre is scored and
+     * the turn passes. Otherwise the same player keeps the turn, and the game only ends early if a
+     * side has been wiped out or a score target reached.
+     */
+    fun finish(endTurn: Boolean): SquadState {
         val opponent = start.opponentOf(mover)
         for ((owner, at) in grenades) explode(owner, at)
+        grenades.clear()
 
-        if (!raid) {
+        if (endTurn && !raid) {
             val mine = units.any { it.alive && it.owner == mover && SquadContent.inZone(it.x, it.y) }
             val theirs = units.any { it.alive && it.owner == opponent && SquadContent.inZone(it.x, it.y) }
             if (mine && !theirs) {
@@ -514,11 +521,15 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         }
         observe()
 
-        val nextTurn = turn + 1
+        val nextTurn = if (endTurn) turn + 1 else turn
         val remaining = start.players.associateWith { p -> units.count { it.alive && it.owner == p } }
         val outcome = outcome(remaining, nextTurn)
 
-        val refreshed = units.map { if (it.alive && it.owner == opponent) it.copy(ap = it.stats.ap) else it }
+        val refreshed = if (endTurn) {
+            units.map { if (it.alive && it.owner == opponent) it.copy(ap = it.stats.ap) else it }
+        } else {
+            units.toList()
+        }
         return start.copy(
             turn = nextTurn,
             units = refreshed,

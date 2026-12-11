@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,7 +42,6 @@ import com.greenopal.quickgames.core.model.GameStatus
 import com.greenopal.quickgames.core.model.GameType
 import com.greenopal.quickgames.core.ui.GameUi
 import com.greenopal.quickgames.core.ui.PixelPalette
-import com.greenopal.quickgames.core.ui.rememberReplayState
 import kotlinx.coroutines.delay
 
 private const val REPLAY_STEP_MILLIS = 600L
@@ -48,6 +49,9 @@ private const val CORE_PULSE_MILLIS = 650L
 private const val COLLAPSED_LOG_LINES = 4
 
 private enum class Mode { NONE, FACE, GRENADE }
+
+/** Your own soldiers' steps and turns, which play back instantly: you just watched them happen. */
+private val quietKinds = setOf(EventKind.MOVE, EventKind.TURN, EventKind.SKIP)
 
 private val reasonText = mapOf(
     "noAp" to "Not enough AP",
@@ -79,68 +83,93 @@ object SquadUi : GameUi {
         val rivalUid = state.opponentOf(myUid)
         val rivalName = game.opponentOf(myUid)?.displayName ?: "Opponent"
 
-        var orders by remember(game.round) { mutableStateOf(listOf<Order>()) }
-        var selected by remember(game.round) { mutableStateOf<Int?>(null) }
-        var target by remember(game.round) { mutableStateOf<Int?>(null) }
+        // Selection lasts the whole turn, across the orders sent during it.
+        var selected by remember(state.turn) { mutableStateOf<Int?>(null) }
+        var target by remember(state.turn) { mutableStateOf<Int?>(null) }
+        var message by remember(state.turn) { mutableStateOf<String?>(null) }
         var mode by remember(game.round) { mutableStateOf(Mode.NONE) }
         var submitted by remember(game.round) { mutableStateOf(false) }
-        var message by remember(game.round) { mutableStateOf<String?>(null) }
+        // A move shown on the board, waiting for a second tap on the same square.
+        var pendingMove by remember(game.round) { mutableStateOf<PendingMove?>(null) }
         var showLog by remember { mutableStateOf(false) }
 
         val canAct = game.isMyTurn(myUid) && !submitted && !state.complete
-        val preview = remember(state, orders) { SquadRules.preview(state, myUid, orders) }
-        val planned = preview.state
         val grid = remember(state) { Grid(state) }
-        val selectedUnit = selected?.let { planned.unit(it) }?.takeIf { it.alive && canAct }
-        val targetUnit = target?.let { planned.unit(it) }?.takeIf { it.alive && it.owner != myUid }
+        val selectedUnit = selected?.let { state.unit(it) }?.takeIf { it.alive && it.owner == myUid && canAct }
+        val targetUnit = target?.let { state.unit(it) }?.takeIf { it.alive && it.owner != myUid }
+        val targets = remember(state, selectedUnit) { selectedUnit?.let { shootable(state, grid, it, myUid) }.orEmpty() }
 
-        // The last turn: the opponent's when it's my turn, my own result while I wait.
-        val report = remember(state) { state.events.filter { it.turn == state.turn - 1 } }
-        val replay = key(state.turn) { rememberReplayState(report.size, REPLAY_STEP_MILLIS) }
-        val replaying = !replay.finished
-        val current = if (replaying) report.getOrNull(replay.index) else null
-
-        fun add(newOrders: List<Order>) {
-            val tried = SquadRules.preview(state, myUid, orders + newOrders)
-            val firstFail = tried.failed.keys.filter { it >= orders.size }.minOrNull()
-            if (firstFail == null) {
-                orders = orders + newOrders
-                message = null
-                return
+        // The opponent's last turn and this one so far. Each event plays once, as it arrives.
+        val report = remember(state) { state.events.filter { it.turn >= state.turn - 1 } }
+        val seen = remember { mutableStateMapOf<Int, Int>() }
+        val currentIndex = firstUnseen(report, seen)
+        val current = currentIndex?.let { report[it] }
+        LaunchedEffect(currentIndex, report) {
+            if (current != null) {
+                val ownStep = current.kind in quietKinds && roster[current.unit]?.owner == myUid
+                if (!ownStep) delay(REPLAY_STEP_MILLIS)
+                seen[current.turn] = (seen[current.turn] ?: 0) + 1
             }
-            val kept = newOrders.take(firstFail - orders.size)
-            orders = orders + kept
-            val reason = reasonText[tried.failed.getValue(firstFail)] ?: "Can't do that"
-            message = if (kept.isEmpty()) reason else "$reason: stopped part way"
+        }
+        fun skipReplay() {
+            report.groupingBy { it.turn }.eachCount().forEach { (turn, n) -> seen[turn] = n }
+        }
+
+        /** Runs [orders] now, as far as they can go; the turn stays mine unless [end]. */
+        fun send(orders: List<Order>, end: Boolean = false) {
+            val tried = SquadRules.preview(state, myUid, orders)
+            val firstFail = tried.failed.keys.minOrNull()
+            val kept = if (firstFail == null) orders else orders.take(firstFail)
+            message = firstFail?.let {
+                val reason = reasonText[tried.failed.getValue(it)] ?: "Can't do that"
+                if (kept.isEmpty()) reason else "$reason: stopped part way"
+            }
+            if (kept.isEmpty() && !end) return
+            submitted = true
+            mode = Mode.NONE
+            pendingMove = null
+            onSubmit(SquadJson.json.encodeToString(SquadTurn(kept, end)))
         }
 
         fun onCell(x: Int, y: Int) {
             if (!canAct) return
             message = null
-            val there = planned.unitAt(x, y)
+            val there = state.unitAt(x, y)
             val sel = selectedUnit
+            val pending = pendingMove
             when {
                 mode == Mode.FACE && sel != null -> {
-                    if (x != sel.x || y != sel.y) add(listOf(Order(sel.id, OrderType.FACE, dir = Dir.toward(x - sel.x, y - sel.y))))
                     mode = Mode.NONE
+                    if (x != sel.x || y != sel.y) send(listOf(Order(sel.id, OrderType.FACE, dir = Dir.toward(x - sel.x, y - sel.y))))
                 }
                 mode == Mode.GRENADE && sel != null -> {
-                    add(listOf(Order(sel.id, OrderType.THROW, x = x, y = y)))
                     mode = Mode.NONE
+                    send(listOf(Order(sel.id, OrderType.THROW, x = x, y = y)))
                 }
                 there != null && there.owner == myUid -> {
                     selected = there.id
                     target = null
                     mode = Mode.NONE
+                    pendingMove = null
                 }
                 sel == null -> message = "Tap one of your soldiers first"
-                there != null -> target = there.id
+                there != null -> {
+                    target = there.id
+                    pendingMove = null
+                }
                 grid.terrain(x, y) == SquadContent.CORE && Dir.distance(sel.x, sel.y, x, y) == 1 ->
-                    add(listOf(Order(sel.id, OrderType.SABOTAGE, dir = Dir.toward(x - sel.x, y - sel.y))))
+                    send(listOf(Order(sel.id, OrderType.SABOTAGE, dir = Dir.toward(x - sel.x, y - sel.y))))
+                pending != null && pending.unit == sel.id && pending.x == x && pending.y == y ->
+                    send(pending.route.dirs.map { Order(sel.id, OrderType.MOVE, dir = it) })
                 else -> {
                     target = null
-                    val route = SquadRules.route(planned, sel, x, y)
-                    if (route == null) message = "Can't get there" else add(route.dirs.map { Order(sel.id, OrderType.MOVE, dir = it) })
+                    val route = SquadRules.route(state, sel, x, y)
+                    if (route == null || route.dirs.isEmpty()) {
+                        pendingMove = null
+                        message = "Can't get there"
+                    } else {
+                        pendingMove = PendingMove(sel.id, x, y, route)
+                    }
                 }
             }
         }
@@ -153,11 +182,10 @@ object SquadUi : GameUi {
                 Header(state, myUid, rivalUid, rivalName)
                 Board(
                     state = state,
-                    planned = planned,
                     grid = grid,
                     myUid = myUid,
-                    orders = orders,
-                    failed = preview.failed.keys,
+                    path = pendingMove?.takeIf { it.unit == selectedUnit?.id }?.let { move -> routeSquares(selectedUnit!!, move.route) },
+                    targets = targets,
                     selected = selectedUnit?.id,
                     target = targetUnit?.id,
                     current = current,
@@ -166,7 +194,16 @@ object SquadUi : GameUi {
                     // recompositions, so the board would keep calling the first one.
                     onCell = { x, y -> onCell(x, y) }
                 )
-                ReportPanel(report, replay.index, replaying, roster, myUid, showLog, onSkip = { replay.skipToEnd() }) { showLog = !showLog }
+                ReportPanel(
+                    events = if (currentIndex != null) report.take(currentIndex + 1) else report,
+                    state = state,
+                    replaying = current != null,
+                    roster = roster,
+                    myUid = myUid,
+                    rivalName = rivalName,
+                    expanded = showLog,
+                    onSkip = { skipReplay() }
+                ) { showLog = !showLog }
             }
 
             Column(
@@ -174,8 +211,10 @@ object SquadUi : GameUi {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val finished = game.status != GameStatus.ACTIVE || state.complete
+                val sel = selectedUnit
+                val move = pendingMove?.takeIf { sel != null && it.unit == sel.id }
                 Text(
-                    text = message ?: statusText(game, state, myUid, rivalName, submitted, mode, selectedUnit),
+                    text = message ?: statusText(game, state, myUid, rivalName, submitted, mode, sel, move, targets.isNotEmpty()),
                     style = MaterialTheme.typography.titleMedium,
                     color = when {
                         message != null -> PixelPalette.danger
@@ -184,14 +223,18 @@ object SquadUi : GameUi {
                     }
                 )
                 if (canAct) {
-                    val sel = selectedUnit
                     if (sel != null) {
                         Text(unitLine(sel), style = MaterialTheme.typography.bodyMedium)
                         val tgt = targetUnit
-                        if (tgt != null) {
-                            AttackButtons(planned, grid, sel, tgt, { add(it) }) { target = null }
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        when {
+                            tgt != null -> AttackButtons(state, grid, sel, tgt, { send(it) }) { target = null }
+                            move != null -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BarButton("GO ${move.route.cost}AP", true, false, Modifier.weight(1f)) {
+                                    send(move.route.dirs.map { Order(sel.id, OrderType.MOVE, dir = it) })
+                                }
+                                BarButton("CANCEL", true, false, Modifier.weight(1f)) { pendingMove = null }
+                            }
+                            else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 BarButton("FACE", true, mode == Mode.FACE, Modifier.weight(1f)) {
                                     mode = if (mode == Mode.FACE) Mode.NONE else Mode.FACE
                                 }
@@ -201,21 +244,7 @@ object SquadUi : GameUi {
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        BarButton("UNDO", orders.isNotEmpty(), false, Modifier.weight(1f)) {
-                            orders = orders.dropLast(1)
-                            message = null
-                        }
-                        BarButton("CLEAR", orders.isNotEmpty(), false, Modifier.weight(1f)) {
-                            orders = emptyList()
-                            message = null
-                        }
-                    }
-                    BarButton("END TURN (${orders.size} orders)", true, false, Modifier.fillMaxWidth()) {
-                        submitted = true
-                        mode = Mode.NONE
-                        onSubmit(SquadJson.json.encodeToString(SquadTurn(orders)))
-                    }
+                    BarButton("END TURN", true, false, Modifier.fillMaxWidth()) { send(emptyList(), end = true) }
                 }
             }
         }
@@ -232,7 +261,9 @@ object SquadUi : GameUi {
         rivalName: String,
         submitted: Boolean,
         mode: Mode,
-        selected: SquadUnit?
+        selected: SquadUnit?,
+        move: PendingMove?,
+        canShoot: Boolean
     ): String = when {
         game.status == GameStatus.FORFEITED && game.winnerUid == myUid -> "Opponent forfeited - you win!"
         game.status == GameStatus.FORFEITED -> "Forfeited - you lose"
@@ -244,7 +275,52 @@ object SquadUi : GameUi {
         mode == Mode.FACE -> "Tap a square to face towards"
         mode == Mode.GRENADE -> "Tap a square to throw at (range ${SquadContent.THROW_RANGE})"
         selected == null -> "Your turn: tap a soldier"
-        else -> "Tap a square to move, or an enemy to attack"
+        move != null && move.route.cost > selected.ap ->
+            "Needs ${move.route.cost} AP, has ${selected.ap}: tap again to go as far as you can"
+        move != null -> "Tap the square again (or GO) to move there"
+        canShoot -> "Tap a marked enemy to shoot, or a square to move"
+        else -> "Tap a square to move there"
+    }
+
+    /** A move shown on the board before it is confirmed. */
+    private class PendingMove(val unit: Int, val x: Int, val y: Int, val route: Route)
+
+    /** The squares [u] passes through along [route], starting where it stands. */
+    private fun routeSquares(u: SquadUnit, route: Route): List<Pair<Int, Int>> =
+        route.dirs.runningFold(u.x to u.y) { (x, y), dir -> (x + Dir.dx[dir]) to (y + Dir.dy[dir]) }
+
+    /**
+     * The enemies [u] can attack from where it stands, each with its best hit chance for the AP it
+     * has left (null when it can see them but can't afford any attack).
+     */
+    private fun shootable(state: SquadState, grid: Grid, u: SquadUnit, myUid: String): Map<Int, Int?> =
+        state.units.filter { it.alive && it.owner != myUid }.mapNotNull { enemy ->
+            val adjacent = Dir.distance(u.x, u.y, enemy.x, enemy.y) == 1
+            val inView = Vision.canTarget(grid, u, enemy)
+            if (!inView && !adjacent) return@mapNotNull null
+            val shots = if (!inView) emptyList() else listOf(OrderType.SNAP, OrderType.AIM, OrderType.AUTO).mapNotNull { type ->
+                val cost = SquadRules.shotCost(u, type) ?: return@mapNotNull null
+                if (u.ap >= cost) SquadRules.hitChance(grid, u, enemy, type) else null
+            }
+            val melee = if (adjacent) {
+                val dir = Dir.toward(enemy.x - u.x, enemy.y - u.y)
+                val cost = SquadRules.turnCost(u.facing, dir) + SquadRules.meleeCost(u)
+                if (u.ap >= cost) SquadRules.meleeChance(u.copy(facing = dir), enemy) else null
+            } else {
+                null
+            }
+            enemy.id to (shots + listOfNotNull(melee)).maxOrNull()
+        }.toMap()
+
+    /** The index in [report] of the first event not yet played, counting per turn in [seen]. */
+    private fun firstUnseen(report: List<Event>, seen: Map<Int, Int>): Int? {
+        val counts = mutableMapOf<Int, Int>()
+        report.forEachIndexed { i, e ->
+            val n = counts[e.turn] ?: 0
+            counts[e.turn] = n + 1
+            if (n >= (seen[e.turn] ?: 0)) return i
+        }
+        return null
     }
 
     // ---- Header ----
@@ -284,11 +360,10 @@ object SquadUi : GameUi {
     @Composable
     private fun Board(
         state: SquadState,
-        planned: SquadState,
         grid: Grid,
         myUid: String,
-        orders: List<Order>,
-        failed: Set<Int>,
+        path: List<Pair<Int, Int>>?,
+        targets: Map<Int, Int?>,
         selected: Int?,
         target: Int?,
         current: Event?,
@@ -309,7 +384,6 @@ object SquadUi : GameUi {
                 (0 until grid.width).filter { x -> Vision.playerSeesSquare(grid, state.units, myUid, x, y) }.map { x -> x to y }
             }.toSet()
         }
-        val paths = remember(state, orders) { plannedPaths(state, orders, failed) }
         val lastSeen = state.lastSeen[myUid].orEmpty()
         // The tap detector lives across recompositions, so it must always call the latest handler.
         val currentOnCell by rememberUpdatedState(onCell)
@@ -336,7 +410,7 @@ object SquadUi : GameUi {
                         val zone = skirmish && SquadContent.inZone(x, y)
                         drawTile(SquadSprites.terrain(grid, x, y, zone, pulse), x, y, side)
                     }
-                    for (u in planned.units.filter { !it.alive }) {
+                    for (u in state.units.filter { !it.alive }) {
                         drawTile(SquadSprites.down(u.owner == myUid), u.x, u.y, side)
                     }
                     for (y in 0 until grid.height) for (x in 0 until grid.width) {
@@ -345,17 +419,19 @@ object SquadUi : GameUi {
                     for (s in lastSeen) {
                         drawTile(SquadSprites.ghost(roster[s.unit]?.kind ?: "TROOPER"), s.x, s.y, side)
                     }
-                    for (points in paths.values) {
-                        for (i in 1 until points.size) {
+                    if (path != null) {
+                        for (i in 1 until path.size) {
                             drawLine(
-                                PixelPalette.primary.copy(alpha = 0.6f),
-                                centre(points[i - 1].first, points[i - 1].second),
-                                centre(points[i].first, points[i].second),
-                                strokeWidth = 4f
+                                PixelPalette.primary.copy(alpha = 0.8f),
+                                centre(path[i - 1].first, path[i - 1].second),
+                                centre(path[i].first, path[i].second),
+                                strokeWidth = side * 0.12f
                             )
                         }
+                        val (ex, ey) = path.last()
+                        drawCircle(PixelPalette.primary, side * 0.3f, centre(ex, ey), style = Stroke(width = side * 0.1f))
                     }
-                    for (u in planned.units.filter { it.alive }) {
+                    for (u in state.units.filter { it.alive }) {
                         val mine = u.owner == myUid
                         drawTile(SquadSprites.unit(u.kind, mine, u.facing), u.x, u.y, side)
                         inTile(u.x, u.y, side) {
@@ -364,10 +440,38 @@ object SquadUi : GameUi {
                             if (u.id == selected) brackets(selectionColour)
                             if (u.id == target) brackets(PixelPalette.danger)
                         }
+                        if (u.id in targets) crosshair(centre(u.x, u.y), side, affordable = targets[u.id] != null)
                     }
                     current?.let { drawEvent(it, side, ::centre) }
                 }
+                // Hit chances under each enemy the selected soldier can attack.
+                for ((id, chance) in targets) {
+                    val u = state.unit(id) ?: continue
+                    if (chance == null) continue
+                    Box(
+                        Modifier.offset(cell * u.x, cell * u.y).size(cell),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Text(
+                            "$chance%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.background(PixelPalette.danger).padding(horizontal = 2.dp)
+                        )
+                    }
+                }
             }
+        }
+    }
+
+    /** A sight ring over an enemy the selected soldier can attack; faint when it lacks the AP. */
+    private fun DrawScope.crosshair(at: Offset, side: Float, affordable: Boolean) {
+        val colour = if (affordable) PixelPalette.danger else PixelPalette.danger.copy(alpha = 0.4f)
+        val r = side * 0.42f
+        val stroke = side * 0.06f
+        drawCircle(colour, r, at, style = Stroke(width = stroke))
+        for ((dx, dy) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {
+            drawLine(colour, Offset(at.x + dx * r * 0.6f, at.y + dy * r * 0.6f), Offset(at.x + dx * r * 1.15f, at.y + dy * r * 1.15f), strokeWidth = stroke)
         }
     }
 
@@ -388,19 +492,6 @@ object SquadUi : GameUi {
             EventKind.SABOTAGE -> drawCircle(highlight, side * 0.5f, centre(event.tx, event.ty), style = Stroke(width = 6f))
             else -> Unit
         }
-    }
-
-    /** The squares each of my units passes through under the planned orders. */
-    private fun plannedPaths(state: SquadState, orders: List<Order>, failed: Set<Int>): Map<Int, List<Pair<Int, Int>>> {
-        val paths = mutableMapOf<Int, MutableList<Pair<Int, Int>>>()
-        orders.forEachIndexed { i, order ->
-            if (order.type != OrderType.MOVE || i in failed) return@forEachIndexed
-            val start = state.unit(order.unit) ?: return@forEachIndexed
-            val points = paths.getOrPut(order.unit) { mutableListOf(start.x to start.y) }
-            val (x, y) = points.last()
-            points += (x + Dir.dx[order.dir]) to (y + Dir.dy[order.dir])
-        }
-        return paths
     }
 
     // ---- Attacks ----
@@ -455,16 +546,26 @@ object SquadUi : GameUi {
 
     @Composable
     private fun ReportPanel(
-        report: List<Event>,
-        index: Int,
+        events: List<Event>,
+        state: SquadState,
         replaying: Boolean,
         roster: Map<Int, SquadUnit>,
         myUid: String,
+        rivalName: String,
         expanded: Boolean,
         onSkip: () -> Unit,
         onToggle: () -> Unit
     ) {
-        val lines = describeAll(if (replaying) report.take(index + 1) else report, roster, myUid)
+        // Lines under a heading for each turn; headings are marked so they can be styled.
+        val lines = events.groupBy { it.turn }.flatMap { (turn, inTurn) ->
+            val described = describeAll(inTurn, roster, myUid)
+            if (described.isEmpty()) {
+                emptyList()
+            } else {
+                val heading = if (state.players[turn % 2] == myUid) "Your turn" else "$rivalName's turn"
+                listOf(true to heading) + described.map { false to it }
+            }
+        }
         if (lines.isEmpty()) return
         val shown = if (expanded) lines else lines.takeLast(COLLAPSED_LOG_LINES)
         Column(
@@ -472,12 +573,16 @@ object SquadUi : GameUi {
                 .clickable(onClick = if (replaying) onSkip else onToggle)
                 .padding(8.dp)
         ) {
-            Text("Last turn", style = MaterialTheme.typography.labelLarge)
-            for ((i, line) in shown.withIndex()) {
+            for ((i, entry) in shown.withIndex()) {
+                val (heading, line) = entry
                 Text(
                     line,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (i == shown.lastIndex) PixelPalette.secondary else PixelPalette.text
+                    style = if (heading) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                    color = when {
+                        heading -> PixelPalette.text.copy(alpha = 0.7f)
+                        i == shown.lastIndex -> PixelPalette.secondary
+                        else -> PixelPalette.text
+                    }
                 )
             }
             Text(

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
         val uiRegistry = GameUiRegistry(listOf(TicTacToeUi, RpsUi, RpgUi, HomesteadUi, SpiceRoadUi, SquadUi))
         val client = (application as QuickGamesApplication).client
         val nameStore = PreferencesNameStore(applicationContext)
+        val settings = PreferencesSettings(applicationContext)
         if (savedInstanceState == null) {
             handleNotificationIntent(intent)
         }
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 resumeCount = resumeCount.intValue,
                 openGameRequest = openGameRequest.value,
                 nameStore = nameStore,
+                settings = settings,
                 onSignedIn = { uid -> Push.registerCurrentToken(client, uid) }
             )
         }

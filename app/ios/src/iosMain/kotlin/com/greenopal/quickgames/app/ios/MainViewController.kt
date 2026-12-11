@@ -6,6 +6,7 @@ import com.greenopal.quickgames.core.firebase.FirebaseClient
 import com.greenopal.quickgames.core.ui.App
 import com.greenopal.quickgames.core.ui.GameUiRegistry
 import com.greenopal.quickgames.core.ui.NameStore
+import com.greenopal.quickgames.core.ui.Settings
 import com.greenopal.quickgames.games.homestead.HomesteadDefinition
 import com.greenopal.quickgames.games.homestead.HomesteadUi
 import com.greenopal.quickgames.games.spiceroad.SpiceRoadDefinition
@@ -28,7 +29,21 @@ fun mainViewController(): UIViewController {
     val uiRegistry = GameUiRegistry(listOf(TicTacToeUi, RpsUi, RpgUi, HomesteadUi, SpiceRoadUi, SquadUi))
     val client = FirebaseClient.create(useEmulators = false, emulatorHost = "127.0.0.1")
     return ComposeUIViewController {
-        App(registry, uiRegistry, client, nameStore = UserDefaultsNameStore)
+        App(registry, uiRegistry, client, nameStore = UserDefaultsNameStore, settings = UserDefaultsSettings)
+    }
+}
+
+/** Keeps game settings in the app's user defaults, under a prefix of their own. */
+private object UserDefaultsSettings : Settings {
+    private const val PREFIX = "settings."
+
+    override fun getBoolean(key: String, default: Boolean): Boolean {
+        val defaults = NSUserDefaults.standardUserDefaults
+        return if (defaults.objectForKey(PREFIX + key) == null) default else defaults.boolForKey(PREFIX + key)
+    }
+
+    override fun putBoolean(key: String, value: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(value, PREFIX + key)
     }
 }
 
