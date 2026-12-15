@@ -63,6 +63,8 @@ object RpgUi : GameUi {
         var boonChoices by remember(state.pickIndex) { mutableStateOf(mapOf<Int, String>()) }
         var lootDecision by remember(state.pickIndex) { mutableStateOf<String?>(null) }
         var submitted by remember(state.pickIndex) { mutableStateOf(false) }
+        // The final battle waits behind an "are you ready?" pop-up, and the result stays hidden until then.
+        var readyForFinal by remember { mutableStateOf(false) }
 
         val choicesComplete = boonChoices.size == me.pendingOffers.size &&
             (me.pendingLoot == null || lootDecision != null)
@@ -72,7 +74,11 @@ object RpgUi : GameUi {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = statusText(game, state, myUid, myTurn, names[opponentUid] ?: "Opponent"),
+                text = if (state.finalBattle != null && !readyForFinal && game.status != GameStatus.FORFEITED) {
+                    "The hunt is over"
+                } else {
+                    statusText(game, state, myUid, myTurn, names[opponentUid] ?: "Opponent")
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = if (myTurn) PixelPalette.primary else PixelPalette.text
             )
@@ -94,7 +100,11 @@ object RpgUi : GameUi {
 
             val finalBattle = state.finalBattle
             if (finalBattle != null) {
-                key("final") { FinalBattleScene(finalBattle, me, opponent, myUid, names) }
+                if (readyForFinal) {
+                    key("final") { FinalBattleScene(finalBattle, me, opponent, myUid, names) }
+                } else {
+                    FinalBattleReadyPopup(names[opponentUid] ?: "Opponent") { readyForFinal = true }
+                }
             }
 
             // Your own new fights play over the map as they come in, one after another. The
@@ -500,6 +510,28 @@ object RpgUi : GameUi {
             modifier = modifier,
             onClose = onClose
         )
+    }
+
+    /** Shown once the hunt is over, before the final battle plays. FIGHT! starts it. */
+    @Composable
+    private fun FinalBattleReadyPopup(opponentName: String, onReady: () -> Unit) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, PixelPalette.danger)
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("THE FINAL BATTLE", style = MaterialTheme.typography.titleLarge, color = PixelPalette.danger)
+            Text(
+                "The hunt is over. Your hero now faces $opponentName in the final battle.\nAre you ready?",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+            ActionButton("FIGHT!", enabled = true, selected = false, modifier = Modifier.fillMaxWidth(), onClick = onReady)
+        }
     }
 
     /** The final battle, in place of the map once the hunt is over: you on the left. */
