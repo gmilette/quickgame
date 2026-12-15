@@ -45,6 +45,29 @@ object Limits {
     val setupSeats = listOf(0, 1, 1, 0)
 }
 
+/** Game speed, chosen before the game starts: how many times the dice are rolled at the start of each turn. */
+object Speed {
+    const val NORMAL = "standard"
+    const val FAST = "fast"
+    const val SUPER = "super"
+    val variants = listOf(NORMAL, FAST, SUPER)
+
+    fun rolls(variant: String): Int = when (variant) {
+        FAST -> 2
+        SUPER -> 5
+        else -> 1
+    }
+
+    fun label(variant: String): String = when (variant) {
+        FAST -> "2x (fast)"
+        SUPER -> "5x (super)"
+        else -> "1x (normal)"
+    }
+}
+
+@Serializable
+data class HomesteadConfig(val variant: String = Speed.NORMAL)
+
 object Phase {
     const val SETUP = "setup"
     const val MAIN = "main"
@@ -147,7 +170,9 @@ data class HomesteadState(
     val mostRaidersHolder: String?,
     val lastTurnEvents: List<Event>,
     val events: List<Event>,
-    val winner: String?
+    val winner: String?,
+    /** Dice rolls at the start of each turn, from the game's speed. */
+    val rollsPerTurn: Int = 1
 ) {
     fun activePlayer(): String =
         if (phase == Phase.SETUP) order[Limits.setupSeats[setupIndex]] else active

@@ -231,11 +231,18 @@ object Rules {
         )
     }
 
-    /** Hands the turn to [uid] and rolls the dice for them. */
+    /** Hands the turn to [uid] and rolls the dice for them, once per roll the game's speed gives. */
     private fun startTurn(state: HomesteadState, uid: String, rng: SeededRng): HomesteadState {
+        var next = state.copy(active = uid, turn = state.turn + 1)
+        repeat(state.rollsPerTurn.coerceAtLeast(1)) { next = roll(next, uid, rng) }
+        return next
+    }
+
+    /** One roll: every building on a hex with that number produces, and a 7 halves big hands. */
+    private fun roll(state: HomesteadState, uid: String, rng: SeededRng): HomesteadState {
         val dice = listOf(rng.nextInt(6) + 1, rng.nextInt(6) + 1)
         val total = dice.sum()
-        var next = state.copy(active = uid, turn = state.turn + 1)
+        var next = state
         val gains = mutableMapOf<String, MutableMap<String, Int>>()
         for (hex in state.hexes.indices) {
             val tile = state.hexes[hex]
