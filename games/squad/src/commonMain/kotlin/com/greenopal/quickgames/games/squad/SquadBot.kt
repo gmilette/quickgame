@@ -56,27 +56,24 @@ class SquadBot(val name: String, private val reserve: Double = 0.3, private val 
             }
         }
 
-        // Shoot whatever we can see, turning to face it first if needed.
+        // Shoot the nearest enemy we can see.
         val target = enemies
-            .filter { Vision.clear(grid, u.x, u.y, it.x, it.y) }
+            .filter { Vision.canTarget(grid, u, it) }
             .minByOrNull { Dir.distance(u.x, u.y, it.x, it.y) }
         if (target != null && u.stats.weapon.snap != null) {
-            if (!Vision.canTarget(grid, u, target)) apply(Order(u.id, OrderType.FACE, dir = Dir.toward(target.x - u.x, target.y - u.y)))
-            if (Vision.canTarget(grid, u, target)) {
-                if (grenades && u.grenades > 0 && Dir.distance(u.x, u.y, target.x, target.y) in 2..SquadContent.THROW_RANGE) {
-                    apply(Order(u.id, OrderType.THROW, x = target.x, y = target.y))
-                }
-                var shots = 0
-                while (shots < 3) {
-                    val type = when {
-                        u.ap >= (SquadRules.shotCost(u, OrderType.AIM) ?: Int.MAX_VALUE) -> OrderType.AIM
-                        else -> OrderType.SNAP
-                    }
-                    if (!apply(Order(u.id, type, target = target.id))) break
-                    shots += 1
-                }
-                return orders
+            if (grenades && u.grenades > 0 && Dir.distance(u.x, u.y, target.x, target.y) in 2..SquadContent.THROW_RANGE) {
+                apply(Order(u.id, OrderType.THROW, x = target.x, y = target.y))
             }
+            var shots = 0
+            while (shots < 3) {
+                val type = when {
+                    u.ap >= (SquadRules.shotCost(u, OrderType.AIM) ?: Int.MAX_VALUE) -> OrderType.AIM
+                    else -> OrderType.SNAP
+                }
+                if (!apply(Order(u.id, type, target = target.id))) break
+                shots += 1
+            }
+            return orders
         }
 
         // Otherwise head for the objective, keeping some AP back.
@@ -97,17 +94,8 @@ class SquadBot(val name: String, private val reserve: Double = 0.3, private val 
                 spent += cost
             }
         }
-        // Face the most likely threat.
-        val threat = enemies.minByOrNull { Dir.distance(u.x, u.y, it.x, it.y) }?.let { it.x to it.y }
-            ?: state.lastSeen[uid]?.maxByOrNull { it.turn }?.let { it.x to it.y }
-            ?: defaultThreat(state, uid)
-        val facing = Dir.toward(threat.first - u.x, threat.second - u.y)
-        if (facing != u.facing && (threat.first != u.x || threat.second != u.y)) apply(Order(u.id, OrderType.FACE, dir = facing))
         return orders
     }
-
-    private fun defaultThreat(state: SquadState, uid: String): Pair<Int, Int> =
-        if (state.players[0] == uid) 4 to 0 else 4 to 10
 
     /** Where to go, or (here, dir) to sabotage an adjacent core. */
     private fun goal(state: SquadState, uid: String, u: SquadUnit): Pair<Pair<Int, Int>, Int?>? {

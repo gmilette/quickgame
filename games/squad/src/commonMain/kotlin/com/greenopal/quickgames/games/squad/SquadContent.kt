@@ -33,8 +33,8 @@ data class UnitKind(
     val health: Int,
     val skill: Int,
     val agility: Int,
-    /** Front, side, rear. */
-    val armour: List<Int>,
+    /** Taken off every hit, from any direction. */
+    val armour: Int,
     val weapon: Weapon,
     val grenades: Int
 )
@@ -52,7 +52,6 @@ object SquadContent {
     const val MOVE_COST = 4
     const val DIAGONAL_COST = 6
     const val RUBBLE_EXTRA = 2
-    const val TURN_COST = 1
 
     const val AUTO_BURST = 3
     const val REACTION_MIN_PCT = 50
@@ -108,11 +107,11 @@ object SquadContent {
     )
 
     val kinds: Map<String, UnitKind> = mapOf(
-        "SERGEANT" to UnitKind("Sergeant", 36, 30, 60, 55, listOf(6, 4, 2), SIDEARM, 1),
-        "TROOPER" to UnitKind("Trooper", 36, 26, 50, 50, listOf(6, 4, 2), AUTO_RIFLE, 1),
-        "MARKSMAN" to UnitKind("Marksman", 32, 22, 70, 45, listOf(4, 3, 2), LONG_RIFLE, 0),
-        "HEAVY" to UnitKind("Heavy", 28, 36, 45, 35, listOf(10, 7, 4), HEAVY_BEAM, 0),
-        "STRIKER" to UnitKind("Striker", 42, 24, 40, 75, listOf(4, 3, 2), BLADE, 2)
+        "SERGEANT" to UnitKind("Sergeant", 36, 30, 60, 55, 6, SIDEARM, 1),
+        "TROOPER" to UnitKind("Trooper", 36, 26, 50, 50, 6, AUTO_RIFLE, 1),
+        "MARKSMAN" to UnitKind("Marksman", 32, 22, 70, 45, 4, LONG_RIFLE, 0),
+        "HEAVY" to UnitKind("Heavy", 28, 36, 45, 35, 10, HEAVY_BEAM, 0),
+        "STRIKER" to UnitKind("Striker", 42, 24, 40, 75, 4, BLADE, 2)
     )
 
     fun kind(id: String): UnitKind = kinds.getValue(id)
@@ -152,26 +151,26 @@ object SquadContent {
     /** Skirmish centre zone: x 3..5, y 4..6. */
     fun inZone(x: Int, y: Int): Boolean = x in 3..5 && y in 4..6
 
-    private data class Start(val kind: String, val name: String, val x: Int, val y: Int, val facing: Int)
+    private data class Start(val kind: String, val name: String, val x: Int, val y: Int)
 
     private val skirmishSquad = listOf(
-        Start("MARKSMAN", "Wren", 1, 10, 0),
-        Start("SERGEANT", "Ash", 3, 10, 0),
-        Start("TROOPER", "Pike", 5, 10, 0),
-        Start("HEAVY", "Bolt", 7, 10, 0)
+        Start("MARKSMAN", "Wren", 1, 10),
+        Start("SERGEANT", "Ash", 3, 10),
+        Start("TROOPER", "Pike", 5, 10),
+        Start("HEAVY", "Bolt", 7, 10)
     )
     private val skirmishNames = listOf("Vesper", "Rook", "Moss", "Grit")
 
     private val raiders = listOf(
-        Start("TROOPER", "Pike", 0, 10, 0),
-        Start("SERGEANT", "Ash", 2, 10, 0),
-        Start("HEAVY", "Bolt", 4, 10, 0),
-        Start("STRIKER", "Jinx", 6, 10, 0)
+        Start("TROOPER", "Pike", 0, 10),
+        Start("SERGEANT", "Ash", 2, 10),
+        Start("HEAVY", "Bolt", 4, 10),
+        Start("STRIKER", "Jinx", 6, 10)
     )
     private val defenders = listOf(
-        Start("TROOPER", "Rook", 3, 2, 4),
-        Start("MARKSMAN", "Vesper", 5, 2, 4),
-        Start("HEAVY", "Grit", 4, 3, 4)
+        Start("TROOPER", "Rook", 3, 2),
+        Start("MARKSMAN", "Vesper", 5, 2),
+        Start("HEAVY", "Grit", 4, 3)
     )
 
     fun startUnits(mode: String, players: List<String>): List<SquadUnit> {
@@ -180,12 +179,12 @@ object SquadContent {
         } else {
             skirmishSquad.map { players[0] to it } +
                 skirmishSquad.mapIndexed { i, s ->
-                    players[1] to s.copy(name = skirmishNames[i], x = 8 - s.x, y = 10 - s.y, facing = 4)
+                    players[1] to s.copy(name = skirmishNames[i], x = 8 - s.x, y = 10 - s.y)
                 }
         }
         return starts.mapIndexed { id, (owner, s) ->
             val k = kind(s.kind)
-            SquadUnit(id, owner, s.kind, s.name, s.x, s.y, s.facing, k.health, k.ap, k.grenades)
+            SquadUnit(id, owner, s.kind, s.name, s.x, s.y, k.health, k.ap, k.grenades)
         }
     }
 

@@ -30,8 +30,8 @@ private val palette = mapOf(
     'H' to Color(0xFF2E1E16), 'd' to Color(0xFF141420)
 )
 
-/** Team colours for the sprite letters A (light), B (mid) and C (dark), plus the facing tick. */
-private class Team(val a: Color, val b: Color, val c: Color, val tick: Color) {
+/** Team colours for the sprite letters A (light), B (mid) and C (dark). */
+private class Team(val a: Color, val b: Color, val c: Color) {
     fun colour(letter: Char): Color? = when (letter) {
         'A' -> a
         'B' -> b
@@ -40,8 +40,8 @@ private class Team(val a: Color, val b: Color, val c: Color, val tick: Color) {
     }
 }
 
-private val you = Team(Color(0xFFC8F8BA), Color(0xFF7BE87B), Color(0xFF3E9450), Color(0xFF7BE87B))
-private val rival = Team(Color(0xFFFFC4B0), Color(0xFFF87858), Color(0xFFA63E2C), Color(0xFFF87858))
+private val you = Team(Color(0xFFC8F8BA), Color(0xFF7BE87B), Color(0xFF3E9450))
+private val rival = Team(Color(0xFFFFC4B0), Color(0xFFF87858), Color(0xFFA63E2C))
 
 private fun team(mine: Boolean) = if (mine) you else rival
 
@@ -512,11 +512,9 @@ internal object SquadSprites {
         image
     }
 
-    /** A living unit; sprites face east and are mirrored when the unit faces anywhere westward. */
-    fun unit(kind: String, mine: Boolean, facing: Int): ImageBitmap {
-        val flip = Dir.dx[facing] < 0
-        return cached("unit:$kind:$mine:$flip") { sprite(grid(kind), team(mine), flip, ghost = false) }
-    }
+    /** A living unit; sprites face east, and enemies are mirrored to face west, like their ghosts. */
+    fun unit(kind: String, mine: Boolean): ImageBitmap =
+        cached("unit:$kind:$mine") { sprite(grid(kind), team(mine), flip = !mine, ghost = false) }
 
     fun down(mine: Boolean): ImageBitmap = cached("down:$mine") { sprite(grid(DOWN), team(mine), flip = false, ghost = false) }
 
@@ -582,24 +580,6 @@ internal fun DrawScope.brackets(c: Color) {
 }
 
 internal val selectionColour = Color(0xFFF8D878)
-
-/** A bar on the edge (or corner) of the tile the unit is facing, in its team colour. */
-internal fun DrawScope.facingTick(dir: Int, mine: Boolean) {
-    val c = team(mine).tick
-    val t = TILE
-    val dx = Dir.dx[dir]
-    val dy = Dir.dy[dir]
-    if (dx == 0) {
-        px(10, if (dy < 0) 0 else t - 2, c, 12, 2)
-        return
-    }
-    if (dy == 0) {
-        px(if (dx > 0) t - 2 else 0, 10, c, 2, 12)
-        return
-    }
-    px(if (dx > 0) t - 8 else 0, if (dy > 0) t - 2 else 0, c, 8, 2)
-    px(if (dx > 0) t - 2 else 0, if (dy > 0) t - 8 else 0, c, 2, 8)
-}
 
 /** Shown only once a unit has taken damage: green, then yellow, then red. */
 internal fun DrawScope.healthBar(hp: Int, maxHp: Int) {

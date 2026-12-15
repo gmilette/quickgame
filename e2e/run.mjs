@@ -455,8 +455,10 @@ async function main() {
   const moverClient = clients[uids.indexOf(squadMover)];
   const moverView = JSON.parse((await viewDoc(moverClient, squadMover)).stateJson);
   const moverUnit = moverView.units.find((u) => u.owner === squadMover);
+  // Every squad starts on the top or bottom edge with an open square in front: step towards the middle.
+  const stepY = moverUnit.y >= 5 ? -1 : 1;
   await submitPayload(moverClient, squad.id, squad.round, squadMover, {
-    orders: [{ unit: moverUnit.id, type: "FACE", dir: (moverUnit.facing + 2) % 8 }],
+    orders: [{ unit: moverUnit.id, type: "MOVE", dir: stepY < 0 ? 0 : 4 }],
   });
   const squadAfter = await waitFor("squad turn applied", async () => {
     const updated = await readGame(a, squad.id);
@@ -465,8 +467,8 @@ async function main() {
   check(squadAfter.activePlayerId !== squadMover, "the turn passed to the other player");
   const viewsAfter = await Promise.all([viewDoc(a, uidA), viewDoc(b, uidB)]);
   check(viewsAfter.every((v) => v.round === squadAfter.round), "both views were rewritten for the new round");
-  const turned = JSON.parse(viewsAfter[uids.indexOf(squadMover)].stateJson).units.find((u) => u.id === moverUnit.id);
-  check(turned.facing === (moverUnit.facing + 2) % 8, "the order was applied to the mover's view");
+  const moved = JSON.parse(viewsAfter[uids.indexOf(squadMover)].stateJson).units.find((u) => u.id === moverUnit.id);
+  check(moved.y === moverUnit.y + stepY, "the order was applied to the mover's view");
 
   if (failures > 0) {
     console.error(`\n${failures} check(s) failed`);

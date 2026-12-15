@@ -48,15 +48,15 @@ private const val REPLAY_STEP_MILLIS = 600L
 private const val CORE_PULSE_MILLIS = 650L
 private const val COLLAPSED_LOG_LINES = 4
 
-private enum class Mode { NONE, FACE, GRENADE }
+private enum class Mode { NONE, GRENADE }
 
-/** Your own soldiers' steps and turns, which play back instantly: you just watched them happen. */
-private val quietKinds = setOf(EventKind.MOVE, EventKind.TURN, EventKind.SKIP)
+/** Your own soldiers' steps, which play back instantly: you just watched them happen. */
+private val quietKinds = setOf(EventKind.MOVE, EventKind.SKIP)
 
 private val reasonText = mapOf(
     "noAp" to "Not enough AP",
     "blocked" to "That square is blocked",
-    "notInView" to "Not in view: face it first",
+    "notInView" to "Not in view",
     "noTarget" to "No enemy there",
     "outOfRange" to "Too far to throw",
     "noGrenade" to "No grenades left",
@@ -138,10 +138,6 @@ object SquadUi : GameUi {
             val sel = selectedUnit
             val pending = pendingMove
             when {
-                mode == Mode.FACE && sel != null -> {
-                    mode = Mode.NONE
-                    if (x != sel.x || y != sel.y) send(listOf(Order(sel.id, OrderType.FACE, dir = Dir.toward(x - sel.x, y - sel.y))))
-                }
                 mode == Mode.GRENADE && sel != null -> {
                     mode = Mode.NONE
                     send(listOf(Order(sel.id, OrderType.THROW, x = x, y = y)))
@@ -235,9 +231,6 @@ object SquadUi : GameUi {
                                 BarButton("CANCEL", true, false, Modifier.weight(1f)) { pendingMove = null }
                             }
                             else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                BarButton("FACE", true, mode == Mode.FACE, Modifier.weight(1f)) {
-                                    mode = if (mode == Mode.FACE) Mode.NONE else Mode.FACE
-                                }
                                 BarButton(
                                     "GRENADE ${SquadRules.throwCost(sel)}AP", sel.grenades > 0, mode == Mode.GRENADE, Modifier.weight(1f)
                                 ) { mode = if (mode == Mode.GRENADE) Mode.NONE else Mode.GRENADE }
@@ -272,7 +265,6 @@ object SquadUi : GameUi {
         state.complete -> "$rivalName wins"
         submitted -> "Sending..."
         !game.isMyTurn(myUid) -> "Waiting for $rivalName"
-        mode == Mode.FACE -> "Tap a square to face towards"
         mode == Mode.GRENADE -> "Tap a square to throw at (range ${SquadContent.THROW_RANGE})"
         selected == null -> "Your turn: tap a soldier"
         move != null && move.route.cost > selected.ap ->
@@ -303,9 +295,7 @@ object SquadUi : GameUi {
                 if (u.ap >= cost) SquadRules.hitChance(grid, u, enemy, type) else null
             }
             val melee = if (adjacent) {
-                val dir = Dir.toward(enemy.x - u.x, enemy.y - u.y)
-                val cost = SquadRules.turnCost(u.facing, dir) + SquadRules.meleeCost(u)
-                if (u.ap >= cost) SquadRules.meleeChance(u.copy(facing = dir), enemy) else null
+                if (u.ap >= SquadRules.meleeCost(u)) SquadRules.meleeChance(u, enemy) else null
             } else {
                 null
             }
@@ -433,9 +423,8 @@ object SquadUi : GameUi {
                     }
                     for (u in state.units.filter { it.alive }) {
                         val mine = u.owner == myUid
-                        drawTile(SquadSprites.unit(u.kind, mine, u.facing), u.x, u.y, side)
+                        drawTile(SquadSprites.unit(u.kind, mine), u.x, u.y, side)
                         inTile(u.x, u.y, side) {
-                            facingTick(u.facing, mine)
                             healthBar(u.health, u.stats.health)
                             if (u.id == selected) brackets(selectionColour)
                             if (u.id == target) brackets(PixelPalette.danger)
@@ -487,7 +476,7 @@ object SquadUi : GameUi {
                 )
             EventKind.MOVE -> drawLine(highlight, centre(event.tx, event.ty), centre(event.x, event.y), strokeWidth = 6f)
             EventKind.BLAST -> drawCircle(highlight.copy(alpha = 0.5f), side * 1.5f, centre(event.x, event.y))
-            EventKind.KILL, EventKind.HURT, EventKind.HALT, EventKind.TURN ->
+            EventKind.KILL, EventKind.HURT, EventKind.HALT ->
                 drawCircle(highlight, side * 0.5f, centre(event.x, event.y), style = Stroke(width = 6f))
             EventKind.SABOTAGE -> drawCircle(highlight, side * 0.5f, centre(event.tx, event.ty), style = Stroke(width = 6f))
             else -> Unit
@@ -505,7 +494,6 @@ object SquadUi : GameUi {
         add: (List<Order>) -> Unit,
         onCancel: () -> Unit
     ) {
-        val weapon = sel.stats.weapon
         val inView = Vision.canTarget(grid, sel, tgt)
         val adjacent = Dir.distance(sel.x, sel.y, tgt.x, tgt.y) == 1
         Text(
@@ -524,22 +512,14 @@ object SquadUi : GameUi {
             }
             if (adjacent) {
                 val dir = Dir.toward(tgt.x - sel.x, tgt.y - sel.y)
-                val cost = SquadRules.turnCost(sel.facing, dir) + SquadRules.meleeCost(sel)
-                val chance = SquadRules.meleeChance(sel.copy(facing = dir), tgt)
+                val cost = SquadRules.meleeCost(sel)
+                val chance = SquadRules.meleeChance(sel, tgt)
                 BarButton("MELEE\n$chance% ${cost}AP", sel.ap >= cost, false, Modifier.weight(1f)) {
                     add(listOf(Order(sel.id, OrderType.MELEE, dir = dir)))
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!inView && weapon.snap != null) {
-                val dir = Dir.toward(tgt.x - sel.x, tgt.y - sel.y)
-                BarButton("FACE IT ${SquadRules.turnCost(sel.facing, dir)}AP", true, false, Modifier.weight(1f)) {
-                    add(listOf(Order(sel.id, OrderType.FACE, dir = dir)))
-                }
-            }
-            BarButton("CANCEL", true, false, Modifier.weight(1f), onClick = onCancel)
-        }
+        BarButton("CANCEL", true, false, Modifier.fillMaxWidth(), onClick = onCancel)
     }
 
     // ---- Turn report ----
@@ -627,7 +607,6 @@ object SquadUi : GameUi {
         val whom = name(e.target, roster, myUid)
         fun result() = if (e.hit) "hit for ${e.damage} (${e.chance}%)" else "missed (${e.chance}%)"
         return when (e.kind) {
-            EventKind.TURN -> null
             EventKind.SHOT -> "$who ${if (e.reaction) "fired on" else "shot at"} $whom: ${result()}."
             EventKind.MELEE -> "$who struck $whom: ${result()}."
             EventKind.THROW -> "$who threw a grenade${if (e.hit) "" else ", it bounced"}."
