@@ -65,7 +65,7 @@ class RpgPracticeTest {
         // Bots only take the castle when they expect to win the battle it starts, so this is high.
         assertTrue(holderWins * 100 >= castleTaken * 60, summary)
         assertTrue(firstPlayerWins * 100 in games * 40..games * 60, summary)
-        assertTrue(turns in games * 12..games * 22, summary)
+        assertTrue(turns in games * 18..games * 30, summary)
     }
 
     @Test

@@ -26,32 +26,53 @@ data class Road(val a: Int, val b: Int) {
  * never change; each game rolls its own monsters and leaves out a few of the roads.
  */
 object RpgWorld {
-    const val SIZE = 240
+    const val SIZE = 400
 
+    /** Rows from the southern village up to the walls: 1-3, 4-9, 10-15, then the gates and flanks 16-19. */
     private val southSites = listOf(
-        Site("South Haven", Biome.TOWN, 120, 220),
-        Site("Miller's Field", Biome.PLAINS, 62, 204),
-        Site("Whisper Wood", Biome.FOREST, 120, 188),
-        Site("Fox Hills", Biome.HILLS, 178, 204),
-        Site("Murk Fen", Biome.SWAMP, 24, 172),
-        Site("Thornwood", Biome.FOREST, 82, 164),
-        Site("Barrow Downs", Biome.PLAINS, 158, 164),
-        Site("Dune Sea", Biome.DESERT, 216, 172),
-        Site("South Gate", Biome.RUINS, 120, 157),
-        Site("West Gate", Biome.RUINS, 70, 126),
-        Site("Wyrm Peaks", Biome.MOUNTAINS, 24, 126)
+        Site("South Haven", Biome.TOWN, 200, 372),
+        Site("Miller's Field", Biome.PLAINS, 120, 352),
+        Site("Whisper Wood", Biome.FOREST, 200, 326),
+        Site("Fox Hills", Biome.HILLS, 280, 352),
+        Site("Murk Fen", Biome.SWAMP, 54, 324),
+        Site("Thornwood", Biome.FOREST, 108, 302),
+        Site("Shepherd's Rest", Biome.PLAINS, 162, 292),
+        Site("Barrow Downs", Biome.PLAINS, 238, 292),
+        Site("Red Canyon", Biome.DESERT, 292, 302),
+        Site("Dune Sea", Biome.DESERT, 346, 324),
+        Site("Drowned Village", Biome.SWAMP, 32, 268),
+        Site("Witch's Hollow", Biome.FOREST, 84, 252),
+        Site("Old Battlefield", Biome.RUINS, 140, 254),
+        Site("Broken Tower", Biome.RUINS, 260, 254),
+        Site("Bone Desert", Biome.DESERT, 316, 252),
+        Site("Lost Oasis", Biome.DESERT, 368, 268),
+        Site("South Gate", Biome.RUINS, 200, 250),
+        Site("West Gate", Biome.RUINS, 142, 204),
+        Site("Troll Pass", Biome.MOUNTAINS, 88, 202),
+        Site("Wyrm Peaks", Biome.MOUNTAINS, 34, 204)
     )
+
+    /** The northern places, each the twin of a southern one, from the walls out to the village. */
     private val northLooks = listOf(
         "Giant's Teeth" to Biome.MOUNTAINS,
+        "Eagle's Nest" to Biome.MOUNTAINS,
         "East Gate" to Biome.RUINS,
         "North Gate" to Biome.RUINS,
         "Frost Moor" to Biome.HILLS,
-        "Raven Wood" to Biome.FOREST,
-        "Old Orchard" to Biome.PLAINS,
+        "Goblin Camp" to Biome.HILLS,
+        "Sunken Temple" to Biome.RUINS,
+        "Standing Stones" to Biome.RUINS,
+        "Spider Nest" to Biome.FOREST,
         "Salt Marsh" to Biome.SWAMP,
         "Stony Rise" to Biome.HILLS,
+        "Raven Wood" to Biome.FOREST,
+        "Old Orchard" to Biome.PLAINS,
+        "Crow's Field" to Biome.PLAINS,
+        "Shadow Grove" to Biome.FOREST,
+        "Reed Marsh" to Biome.SWAMP,
         "Elder Grove" to Biome.FOREST,
         "Windy Meadow" to Biome.PLAINS,
+        "Bramble Hill" to Biome.HILLS,
         "North Watch" to Biome.TOWN
     )
 
@@ -69,18 +90,20 @@ object RpgWorld {
 
     /** Roads in every game. Each stands for itself and its mirror image. */
     private val mainRoads = listOf(
-        Road(0, 1), Road(0, 2), Road(0, 3), Road(1, 4), Road(3, 7), Road(4, 10), Road(10, 15),
-        Road(8, 11), Road(9, 11)
+        Road(0, 1), Road(0, 2), Road(0, 3), Road(1, 4), Road(3, 9), Road(4, 10), Road(9, 15),
+        Road(10, 19), Road(19, 25), Road(16, 20), Road(17, 20)
     )
 
     /** Roads that some games leave out. */
     private val sideRoads = listOf(
-        Road(1, 5), Road(2, 5), Road(2, 6), Road(3, 6), Road(4, 9), Road(5, 8), Road(6, 8),
-        Road(5, 9), Road(9, 10), Road(9, 15), Road(9, 16)
+        Road(1, 5), Road(2, 6), Road(2, 7), Road(3, 8), Road(4, 5), Road(5, 6), Road(6, 7), Road(7, 8),
+        Road(8, 9), Road(5, 11), Road(5, 12), Road(6, 12), Road(7, 13), Road(8, 13), Road(8, 14),
+        Road(10, 11), Road(11, 12), Road(13, 14), Road(14, 15), Road(11, 18), Road(12, 16), Road(13, 16),
+        Road(12, 17), Road(17, 18), Road(18, 19), Road(18, 26), Road(17, 27)
     )
 
-    private const val ROADS_LEFT_OUT = 3
-    private const val LONGEST_WAY_TO_CASTLE = 5
+    private const val ROADS_LEFT_OUT = 6
+    private const val LONGEST_WAY_TO_CASTLE = 6
 
     private fun Road.withMirror() = listOf(this, Road(mirror(a), mirror(b)))
 
@@ -125,9 +148,9 @@ object RpgWorld {
     }
 
     /**
-     * Monsters get tougher towards the castle: tier 1 around the villages, mostly tier 2 further
-     * out, tier 3 near the walls. One of the three pairs near the walls is a tier 4 lair, so one
-     * approach to the castle may be much harder than the others. The castle's guardian is tier 4.
+     * Monsters get tougher towards the castle: tier 1 around the villages, then a row of tiers 1
+     * and 2, then a row of tiers 2 and 3. Of the castle's gates one opposite pair is tier 3 and
+     * the other is a tier 4 lair, and so are the flanks beyond them. The guardian is tier 4.
      */
     fun generatePlaces(rng: SeededRng): List<Place> {
         val tiers = IntArray(sites.size)
@@ -135,9 +158,13 @@ object RpgWorld {
             tiers[id] = tier
             tiers[mirror(id)] = tier
         }
-        for (id in 1..3) setPair(id, 1)
-        rng.shuffle(listOf(1, 2, 2, 2)).forEachIndexed { i, tier -> setPair(4 + i, tier) }
-        rng.shuffle(listOf(3, 3, 4)).forEachIndexed { i, tier -> setPair(8 + i, tier) }
+        fun setRow(first: Int, vararg row: Int) =
+            rng.shuffle(row.toList()).forEachIndexed { i, tier -> setPair(first + i, tier) }
+        setRow(1, 1, 1, 1)
+        setRow(4, 1, 1, 2, 2, 2, 2)
+        setRow(10, 2, 2, 2, 3, 3, 3)
+        setRow(16, 3, 4)
+        setRow(18, 3, 4)
         tiers[CASTLE] = RpgContent.CASTLE_TIER
         return tiers.mapIndexed { id, tier ->
             val roster = when (id) {

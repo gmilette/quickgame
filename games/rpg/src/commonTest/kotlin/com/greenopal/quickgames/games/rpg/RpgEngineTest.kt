@@ -75,7 +75,7 @@ class RpgEngineTest {
             assertTrue(state.places.all { RpgWorld.neighbours(state.roads, it.id).size >= 2 }, "seed $seed has a dead end")
             val distances = RpgWorld.homes.map { RpgWorld.distances(state.roads, it) }
             assertTrue(distances.all { it.size == state.places.size }, "seed $seed has places cut off")
-            assertTrue(distances.all { it.getValue(RpgWorld.CASTLE) in 4..5 }, "seed $seed castle distance")
+            assertTrue(distances.all { it.getValue(RpgWorld.CASTLE) in 5..6 }, "seed $seed castle distance")
             layouts += state.roads.toSet()
         }
         assertTrue(layouts.size > 20, "only ${layouts.size} road layouts in 100 games")

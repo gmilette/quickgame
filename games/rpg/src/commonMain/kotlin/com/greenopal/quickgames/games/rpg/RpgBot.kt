@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.rpg
 
 import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.SeededRng
+import kotlin.math.pow
 
 /**
  * A computer opponent for practice games. It reads only the public state (Mini RPG has no hidden
@@ -102,9 +103,17 @@ class RpgBot {
             val stepsTaken = SEARCH_DEPTH - depth + 1
             if (depth == 1 || stepsTaken >= turnsLeft) {
                 // Out of turns the hero goes into the final battle with whatever HP is left.
-                return if (stepsTaken >= turnsLeft) LAST_HP_VALUE * hp / hero.maxHp else 0.0
+                return if (stepsTaken >= turnsLeft) LAST_HP_VALUE * hp / hero.maxHp else castlePull(from, turnsLeft - stepsTaken)
             }
             return RpgWorld.neighbours(state.roads, from).maxOf { step(it, hp, xp, cleared, depth - 1) }
+        }
+
+        /** Draws a hero who is ready for the castle towards it from beyond the end of the search. */
+        private fun castlePull(from: Int, turnsAfter: Int): Double {
+            val away = toCastle.getValue(from)
+            if (away > turnsAfter) return 0.0
+            val chance = siegeOdds(hero.maxHp) * finalOdds
+            return if (chance >= nerve) CASTLE_VALUE * chance * NEXT_STEP.pow(away) else 0.0
         }
 
         private val siegeCache = HashMap<Int, Double>()

@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import com.greenopal.quickgames.core.ui.PixelGrid
 import com.greenopal.quickgames.core.ui.toImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -44,7 +46,7 @@ internal object RpgWorldArt {
     private const val MOAT_OUTER = 30.0
     private const val CLEARING = 19.0
     private val castle = RpgWorld.sites[RpgWorld.CASTLE]
-    private val westRiver = listOf(96 to 138, 84 to 146, 60 to 149, 42 to 146, 22 to 150, 0 to 148)
+    private val westRiver = listOf(178 to 219, 164 to 227, 140 to 229, 112 to 226, 84 to 229, 58 to 235, 30 to 236, 0 to 233)
 
     private fun hash(x: Int, y: Int, salt: Int): Double {
         var h = x * 374761393 + y * 668265263 + salt * 1274126177
@@ -69,8 +71,8 @@ internal object RpgWorldArt {
 
     /** How far out to sea: below 1 is land, 1 is the shoreline. */
     private fun shore(x: Int, y: Int): Double {
-        val dx = abs(x - SIZE / 2) / 116.0
-        val dy = abs(y - SIZE / 2) / 116.0
+        val dx = abs(x - SIZE / 2) / (SIZE / 2 - 5.0)
+        val dy = abs(y - SIZE / 2) / (SIZE / 2 - 5.0)
         val edge = (dx.pow(4) + dy.pow(4)).pow(0.25)
         return edge + 0.05 * noise(x.toDouble(), y.toDouble(), 22.0, 1) + 0.025 * noise(x.toDouble(), y.toDouble(), 8.0, 2)
     }
@@ -360,8 +362,13 @@ internal object WorldImages {
     private const val KEEP = 3
     private val cache = LinkedHashMap<List<Road>, ImageBitmap>()
 
-    operator fun get(roads: List<Road>): ImageBitmap = cache[roads] ?: run {
+    fun cached(roads: List<Road>): ImageBitmap? = cache[roads]
+
+    /** Draws the world away from the main thread, as it is big enough to notice. Call from the main thread. */
+    suspend fun load(roads: List<Road>): ImageBitmap = cache[roads] ?: withContext(Dispatchers.Default) {
+        RpgWorldArt.grid(roads).toImageBitmap { c -> RpgWorldArt.palette[c]?.let { Color(it) } }
+    }.also {
         if (cache.size >= KEEP) cache.remove(cache.keys.first())
-        RpgWorldArt.grid(roads).toImageBitmap { c -> RpgWorldArt.palette[c]?.let { Color(it) } }.also { cache[roads] = it }
+        cache[roads] = it
     }
 }

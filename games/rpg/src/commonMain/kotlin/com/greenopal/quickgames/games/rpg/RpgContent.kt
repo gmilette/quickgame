@@ -43,21 +43,22 @@ data class MonsterDef(
 
 object RpgContent {
     /** Turns before the final battle starts by itself, for both heroes together. */
-    const val TOTAL_PICKS = 24
+    const val TOTAL_PICKS = 32
     const val CASTLE_TIER = 4
 
     /** Who may hold the castle. An Ogre Lord there is too much for most heroes to beat in time. */
     val castleGuardians = listOf("wyrm", "lich")
 
     /**
-     * Extra HP for the castle's guardian over the same monster in a lair. A first attack usually
-     * fails, but its wounds last, so attacking early risks softening it up for the rival.
+     * What the castle's guardian has over the same monster in a lair. A first attack often fails,
+     * but its wounds last, so attacking early risks softening it up for the rival.
      */
-    const val GUARDIAN_HP = 12
+    const val GUARDIAN_HP = 40
+    const val GUARDIAN_ATTACK = 4
 
     /** Extra defence in the final battle for the hero who took the castle. */
     const val CASTLE_DEFENSE = 2
-    const val MAX_LEVEL = 9
+    const val MAX_LEVEL = 14
     const val TURN_DEADLINE_HOURS = 24
 
     const val HERO_MAX_HP = 20
@@ -78,7 +79,7 @@ object RpgContent {
 
     val draftPattern = listOf(0, 1, 1, 0)
 
-    val xpThresholds = listOf(8, 18, 30, 44, 60, 78, 98, 120)
+    val xpThresholds = listOf(8, 18, 30, 44, 60, 78, 98, 120, 144, 170, 198, 228, 260)
     val critDenominators = listOf(16, 10, 7)
     val herbChancePercentByTier = listOf(25, 35, 50, 50)
     val convertXpByTier = listOf(2, 4, 6, 8)
@@ -129,7 +130,8 @@ object RpgContent {
     /** The stats [monsterId] fights with at [placeId]: the castle makes its guardian tougher. */
     fun monsterAt(placeId: Int, monsterId: String): MonsterDef {
         val monster = monstersById.getValue(monsterId)
-        return if (placeId == RpgWorld.CASTLE) monster.copy(maxHp = monster.maxHp + GUARDIAN_HP) else monster
+        if (placeId != RpgWorld.CASTLE) return monster
+        return monster.copy(maxHp = monster.maxHp + GUARDIAN_HP, attack = monster.attack + GUARDIAN_ATTACK)
     }
 
     fun quirkDescription(monster: MonsterDef): String? = when (monster.quirk) {

@@ -57,9 +57,9 @@ object RpgUi : GameUi {
         val me = state.heroes[myUid] ?: return
         val opponent = state.heroes.getValue(opponentUid)
         val myTurn = game.isMyTurn(myUid)
-        if (state.places.isEmpty()) {
+        if (state.places.size != RpgWorld.sites.size) {
             Text(
-                "This game was started before the world map was added, so it can't be continued. Resign and start a new one.",
+                "This game was started on an older map, so it can't be continued. Resign and start a new one.",
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(12.dp)
             )
@@ -156,9 +156,9 @@ object RpgUi : GameUi {
                 if (hunting) {
                     Text(
                         if (myTurn) {
-                            "Fight your way to the castle. Tap a place at the end of a glowing road to go there, or any other to scout it."
+                            "Follow a glowing road towards the castle. Drag the map to look around, and tap any place to scout it."
                         } else {
-                            "Tap any place to scout it."
+                            "Drag the map to look around, and tap any place to scout it."
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )

@@ -411,10 +411,11 @@ async function main() {
   check(rpg.gameType === "miniRpg", "rpg game created");
   check(rpg.seed === undefined, "dice seed is not in the public game doc");
   await expectDenied("players cannot read the secret dice seed", getDoc(doc(a.db, `games/${rpg.id}/secret`, "seed")));
+  const RPG_TURNS = 32; // RpgContent.TOTAL_PICKS
   let rpgPicks = 0;
   let samePlayerTwice = false;
   const rpgVisits = {};
-  while (rpg.status === "active" && rpgPicks < 25) {
+  while (rpg.status === "active" && rpgPicks <= RPG_TURNS) {
     const rpgState = JSON.parse(rpg.stateJson);
     const uid = rpg.activePlayerId;
     const hero = rpgState.heroes[uid];
@@ -442,7 +443,7 @@ async function main() {
   }
   const rpgFinal = JSON.parse(rpg.stateJson);
   const rpgHolder = rpgFinal.finalBattle?.castleHolder ?? null;
-  check(rpgPicks === 24 || rpgHolder !== null, `rpg ran for 24 turns or until the castle fell (got ${rpgPicks})`);
+  check(rpgPicks === RPG_TURNS || rpgHolder !== null, `rpg ran for ${RPG_TURNS} turns or until the castle fell (got ${rpgPicks})`);
   check(samePlayerTwice, "snake order gives a player two turns in a row");
   check(rpg.status === "complete" && rpgFinal.finalBattle !== null, "final battle resolved at the end of the hunt");
   check(rpg.winner === rpgFinal.winner && rpg.playerUids.includes(rpg.winner), "rpg winner recorded on the game");
