@@ -51,10 +51,9 @@ class RpgBot {
 
     /** Plans one move for [hero] by searching the next few steps along the roads. */
     private inner class Route(val state: RpgState, val uid: String, val hero: Hero, val seed: Long) {
-        private val oddsCache = HashMap<Pair<String, Int>, Odds>()
+        private val oddsCache = HashMap<Triple<Boolean, Int, Int>, Odds>()
         private val turnsLeft = state.turnsLeft(uid)
         private val start = state.positions.getValue(uid)
-        private val castleGuard = state.places[RpgWorld.CASTLE].guard()
         private val toCastle = RpgWorld.distances(state.roads, RpgWorld.CASTLE)
 
         /** The chance of beating the rival in the final battle, right after taking the castle. */
@@ -75,7 +74,7 @@ class RpgBot {
             val rivalId = state.heroes.keys.first { it != uid }
             val rival = state.heroes.getValue(rivalId)
             val rivalClose = toCastle.getValue(state.positions.getValue(rivalId)) == 1
-            val rivalReady = rivalClose && castleGuard != null && odds(rival, castleGuard, rival.hp).win >= 0.5
+            val rivalReady = rivalClose && odds(rival, state.places[RpgWorld.CASTLE], rival.hp).win >= 0.5
             if (rivalReady || turnsLeft <= toCastle.getValue(start) + 1) LOW_NERVE else HIGH_NERVE
         }
 
@@ -85,9 +84,10 @@ class RpgBot {
         private fun step(to: Int, hp: Int, xp: Int, cleared: Set<Int>, depth: Int): Double {
             val guard = state.places[to].guard()?.takeIf { to !in cleared }
                 ?: return NEXT_STEP * onward(to, hero.maxHp, xp, cleared, depth)
-            val odds = odds(hero, guard, hp)
+            val odds = odds(hero, state.places[to], hp)
             if (to == RpgWorld.CASTLE) {
-                val chance = odds.win * finalOdds
+                val stepsBefore = SEARCH_DEPTH - depth
+                val chance = finalOdds * if (turnsLeft - stepsBefore >= 2) siegeOdds(hp) else odds.win
                 return if (chance >= nerve) CASTLE_VALUE * chance else 0.0
             }
             val newXp = xp + guard.xp
@@ -107,17 +107,41 @@ class RpgBot {
             return RpgWorld.neighbours(state.roads, from).maxOf { step(it, hp, xp, cleared, depth - 1) }
         }
 
+        private val siegeCache = HashMap<Int, Double>()
+
+        /**
+         * The chance of taking the castle in two assaults, the second at half HP against a guardian
+         * wounded by the first. The second counts for less, as the rival may get in between.
+         */
+        private fun siegeOdds(hp: Int): Double = siegeCache.getOrPut(hp) {
+            val castle = state.places[RpgWorld.CASTLE]
+            val guardian = checkNotNull(castle.guard())
+            var total = 0.0
+            repeat(HUNT_SIMS) { sim ->
+                val rng = SeededRng(seed * 173 + sim)
+                val foe = checkNotNull(castle.guardCombatant())
+                if (Combat.fight(Combatant.ofHero(uid, hero.copy(hp = hp)), foe, rng, false).winner == uid) {
+                    total += 1.0
+                } else {
+                    val wounded = Combatant.ofMonster(guardian, guardian.maxHp - guardian.woundsAfter(foe.hp))
+                    val again = Combatant.ofHero(uid, hero.copy(hp = (hero.maxHp + 1) / 2))
+                    if (Combat.fight(again, wounded, rng, false).winner == uid) total += SECOND_ASSAULT
+                }
+            }
+            total / HUNT_SIMS
+        }
+
         /** Rounded to eighths of max HP, so the search only simulates each fight a few times. */
-        private fun odds(fighter: Hero, monster: MonsterDef, hp: Int): Odds {
+        private fun odds(fighter: Hero, place: Place, hp: Int): Odds {
             val eighths = (hp * 8 + fighter.maxHp / 2) / fighter.maxHp
-            val key = (if (fighter === hero) monster.id else "rival:${monster.id}") to eighths
-            return oddsCache.getOrPut(key) {
+            return oddsCache.getOrPut(Triple(fighter === hero, place.id, eighths)) {
                 val rounded = (fighter.maxHp * eighths / 8).coerceAtLeast(1)
                 var wins = 0
                 var hpLeft = 0.0
                 repeat(HUNT_SIMS) { sim ->
                     val me = Combatant.ofHero(uid, fighter.copy(hp = rounded))
-                    val outcome = Combat.fight(me, Combatant.ofMonster(monster), SeededRng(seed * 131 + sim), false)
+                    val foe = checkNotNull(place.guardCombatant())
+                    val outcome = Combat.fight(me, foe, SeededRng(seed * 131 + sim), false)
                     if (outcome.winner == uid) {
                         wins += 1
                         hpLeft += me.hp.coerceAtLeast(0).toDouble() / me.maxHp
@@ -181,6 +205,7 @@ class RpgBot {
         const val LAST_HP_VALUE = 40.0
         const val HIGH_NERVE = 0.4
         const val LOW_NERVE = 0.2
+        const val SECOND_ASSAULT = 0.7
         const val POWER_SIMS = 12
         const val HUNT_SIMS = 24
         const val RIVAL_WEIGHT = 3.0

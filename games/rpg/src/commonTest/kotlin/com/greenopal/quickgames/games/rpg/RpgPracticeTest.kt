@@ -39,6 +39,8 @@ class RpgPracticeTest {
         var turns = 0
         var levels = 0
         var rests = 0
+        var assaults = 0
+        var assaultsLost = 0
         for (seed in 1L..games.toLong()) {
             val match = newMatch(seed)
             while (match.status == GameStatus.ACTIVE) match.playBot(match.activePlayerId!!)
@@ -50,11 +52,16 @@ class RpgPracticeTest {
             turns += match.round
             levels += state.heroes.values.sumOf { it.level }
             rests += match.round - state.encounters.size
+            val atCastle = state.encounters.filter { it.placeId == RpgWorld.CASTLE }
+            assaults += atCastle.size
+            assaultsLost += atCastle.count { !it.won }
         }
-        val summary = "castle taken $castleTaken, holder won $holderWins, first player won $firstPlayerWins of $games; " +
+        val summary = "castle taken $castleTaken, lost $assaultsLost of $assaults assaults,holder won $holderWins, first player won $firstPlayerWins of $games; " +
             "${turns / games.toDouble()} turns, level ${levels / 2.0 / games}, ${rests / games.toDouble()} rests"
         println("RPG bot games: $summary")
-        assertTrue(castleTaken * 100 >= games * 70, summary)
+        assertTrue(castleTaken * 100 >= games * 65, summary)
+        // Attacking the castle should be a real gamble, neither safe nor hopeless.
+        assertTrue(assaultsLost * 100 in assaults * 30..assaults * 60, summary)
         // Bots only take the castle when they expect to win the battle it starts, so this is high.
         assertTrue(holderWins * 100 >= castleTaken * 60, summary)
         assertTrue(firstPlayerWins * 100 in games * 40..games * 60, summary)

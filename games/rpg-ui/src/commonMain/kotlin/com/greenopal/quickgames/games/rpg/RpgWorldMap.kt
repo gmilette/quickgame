@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,6 +87,19 @@ internal fun WorldMap(
                             Modifier.offset(y = -unit * MARKER_LIFT).size(unit * MARKER_SIZE)
                         }
                     )
+                    if (place.wounds > 0) {
+                        // The guardian's HP left, so both players can see it is weakened.
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).size(unit * GUARDIAN_SIZE, 4.dp)
+                                .background(PixelPalette.background)
+                        ) {
+                            Box(
+                                Modifier.fillMaxHeight()
+                                    .fillMaxWidth((guard.maxHp - place.wounds).toFloat() / guard.maxHp)
+                                    .background(PixelPalette.danger)
+                            )
+                        }
+                    }
                     TierPips(place.tier, Modifier.align(Alignment.TopStart))
                 } else if (place.clearedBy != null && place.id !in positions.values) {
                     val owner = if (place.clearedBy == myUid) PixelPalette.primary else PixelPalette.danger

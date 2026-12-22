@@ -59,10 +59,15 @@ data class Place(
     val id: Int,
     val tier: Int,
     val monsterId: String?,
-    val clearedBy: String?
+    val clearedBy: String?,
+    /** Damage the castle's guardian still carries from failed attacks. Other monsters heal at once. */
+    val wounds: Int = 0
 ) {
     /** The monster still standing here, if any. */
-    fun guard(): MonsterDef? = if (clearedBy == null) monsterId?.let { RpgContent.monstersById.getValue(it) } else null
+    fun guard(): MonsterDef? = if (clearedBy == null) monsterId?.let { RpgContent.monsterAt(id, it) } else null
+
+    /** That monster ready to fight, with any [wounds]. */
+    fun guardCombatant(): Combatant? = guard()?.let { Combatant.ofMonster(it, it.maxHp - wounds) }
 }
 
 @Serializable
@@ -91,7 +96,9 @@ data class Encounter(
     val dropHerb: Boolean,
     val autoEquipped: Boolean,
     val levelUps: Int,
-    val herbUsedAfter: Boolean
+    val herbUsedAfter: Boolean,
+    /** The wounds the monster started the fight with. */
+    val monsterWounds: Int = 0
 )
 
 @Serializable

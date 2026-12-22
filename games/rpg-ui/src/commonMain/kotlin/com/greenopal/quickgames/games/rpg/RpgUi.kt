@@ -205,7 +205,7 @@ object RpgUi : GameUi {
                             val preview = remember(me, boonChoices, lootDecision, choicesComplete) {
                                 if (choicesComplete) previewHero(me, boonChoices, lootDecision) else me
                             }
-                            val winChance = remember(preview, monster) { winChance(preview, monster) }
+                            val winChance = remember(preview, place) { winChance(preview, place) }
                             AttackPopup(
                                 place = place,
                                 monster = monster,
@@ -254,12 +254,12 @@ object RpgUi : GameUi {
         return Progression.resolveLoot(withBoons, lootDecision, SeededRng(1L)).copy(pendingOffers = emptyList())
     }
 
-    private fun winChance(hero: Hero, monster: MonsterDef): Int {
+    private fun winChance(hero: Hero, place: Place): Int {
         var wins = 0
         for (sample in 1..WIN_CHANCE_SAMPLES) {
             val outcome = Combat.fight(
                 Combatant.ofHero("hero", hero),
-                Combatant.ofMonster(monster),
+                place.guardCombatant() ?: return 100,
                 SeededRng(sample * 7919L),
                 finalBattle = false
             )
@@ -380,11 +380,12 @@ object RpgUi : GameUi {
                     PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
                     TierPips(monster.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
                 }
-                MonsterStats(monster, winChance, Modifier.weight(1f))
+                MonsterStats(monster, place.wounds, winChance, Modifier.weight(1f))
             }
             Text(
                 blockedReason ?: if (place.id == RpgWorld.CASTLE) {
-                    "Win to take the castle: you are healed and the final battle starts, with +${RpgContent.CASTLE_DEFENSE} Def for you."
+                    "Win and you are healed, and the final battle starts with +${RpgContent.CASTLE_DEFENSE} Def for you. " +
+                        "Lose and you are driven back with half your HP, but its wounds stay, for your rival too."
                 } else {
                     "Lose and you are driven back with half your HP."
                 },
@@ -405,17 +406,21 @@ object RpgUi : GameUi {
     }
 
     @Composable
-    private fun MonsterStats(monster: MonsterDef, winChance: Int, modifier: Modifier) {
+    private fun MonsterStats(monster: MonsterDef, wounds: Int, winChance: Int, modifier: Modifier) {
         Column(modifier) {
             Text(
                 "${monster.name}  (tier ${monster.tier})",
                 style = MaterialTheme.typography.titleMedium,
                 color = tierColor(monster.tier)
             )
+            val hp = if (wounds > 0) "${monster.maxHp - wounds}/${monster.maxHp}" else "${monster.maxHp}"
             Text(
-                "HP ${monster.maxHp}  Atk ${monster.attack}  Def ${monster.defense}  Agi ${monster.agility}",
+                "HP $hp  Atk ${monster.attack}  Def ${monster.defense}  Agi ${monster.agility}",
                 style = MaterialTheme.typography.bodyMedium
             )
+            if (wounds > 0) {
+                Text("Wounded in an earlier attack", style = MaterialTheme.typography.bodyMedium, color = PixelPalette.primary)
+            }
             RpgContent.quirkDescription(monster)?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = PixelPalette.danger)
             }
@@ -516,7 +521,7 @@ object RpgUi : GameUi {
         modifier: Modifier,
         onClose: () -> Unit
     ) {
-        val monster = RpgContent.monstersById.getValue(encounter.monsterId)
+        val monster = RpgContent.monsterAt(encounter.placeId, encounter.monsterId)
         val heroName = names[encounter.uid] ?: "Opponent"
         val hero = state.heroes.getValue(encounter.uid)
         val lines = encounter.turns.map { turn ->
@@ -530,7 +535,7 @@ object RpgUi : GameUi {
                 heroName, HeroImages.get(hero, mine = encounter.uid == myUid, faceRight = true),
                 encounter.heroMaxHp, encounter.heroStartHp
             ),
-            right = Fighter(monster.name, MonsterImages[monster.id], monster.maxHp, monster.maxHp),
+            right = Fighter(monster.name, MonsterImages[monster.id], monster.maxHp, monster.maxHp - encounter.monsterWounds),
             leftActs = { it.actor != MONSTER_ACTOR },
             turns = encounter.turns,
             lines = lines,
@@ -794,7 +799,8 @@ object RpgUi : GameUi {
 
     private fun encounterSummary(encounter: Encounter, heroName: String): String {
         if (!encounter.won) {
-            return "$heroName ${if (heroName == "You") "were" else "was"} defeated and driven back with half HP."
+            return "$heroName ${if (heroName == "You") "were" else "was"} defeated and driven back with half HP." +
+                if (encounter.placeId == RpgWorld.CASTLE) " The guardian's wounds remain." else ""
         }
         return buildString {
             append(if (encounter.placeId == RpgWorld.CASTLE) "The castle is taken!" else "Victory!")

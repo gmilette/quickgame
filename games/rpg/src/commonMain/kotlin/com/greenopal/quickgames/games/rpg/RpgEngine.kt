@@ -14,6 +14,7 @@ import com.greenopal.quickgames.core.model.PlayerRef
  * Each turn the active hero walks one road. If a monster stands at the other end they fight it:
  * win and they move in, lose and they are driven back to where they came from with half their HP,
  * and the monster stays. A village or cleared place is safe, and resting there restores all HP.
+ * Monsters recover between fights, except the castle's guardian: its wounds last.
  *
  * The hero who beats the castle's guardian takes the castle, which heals them and starts the final
  * battle at once, with a defence bonus. If nobody has by the last turn, it starts without one.
@@ -116,7 +117,8 @@ object RpgEngine : GameEngine {
         val startHp = hero.hp
         val battleRng = SeededRng(rng.nextUInt().toLong())
         val heroCombatant = Combatant.ofHero(playerId, hero)
-        val outcome = Combat.fight(heroCombatant, Combatant.ofMonster(monster), battleRng, finalBattle = false)
+        val foe = checkNotNull(place.guardCombatant())
+        val outcome = Combat.fight(heroCombatant, foe, battleRng, finalBattle = false)
         val won = outcome.winner == playerId
 
         var dropItem: Item? = null
@@ -169,15 +171,17 @@ object RpgEngine : GameEngine {
             dropHerb = dropHerb,
             autoEquipped = autoEquipped,
             levelUps = hero.level - levelBefore,
-            herbUsedAfter = herbUsedAfter
+            herbUsedAfter = herbUsedAfter,
+            monsterWounds = place.wounds
         )
 
+        val placeAfter = when {
+            won -> place.copy(clearedBy = playerId)
+            place.id == RpgWorld.CASTLE -> place.copy(wounds = monster.woundsAfter(foe.hp))
+            else -> place
+        }
         return state.copy(
-            places = if (won) {
-                state.places.map { if (it.id == place.id) it.copy(clearedBy = playerId) else it }
-            } else {
-                state.places
-            },
+            places = state.places.map { if (it.id == place.id) placeAfter else it },
             positions = if (won) state.positions + (playerId to place.id) else state.positions,
             heroes = state.heroes + (playerId to hero),
             lastEncounter = encounter,

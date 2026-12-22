@@ -33,7 +33,13 @@ data class MonsterDef(
     val quirk: String? = null,
     val quirkAmount: Int = 0,
     val quirkEvery: Int = 0
-)
+) {
+    /**
+     * The wounds a castle guardian carries on with after winning a fight with [hpLeft]. It always
+     * has some HP to fight with, even if thorns finished it off together with the hero.
+     */
+    fun woundsAfter(hpLeft: Int): Int = maxHp - hpLeft.coerceAtLeast(1)
+}
 
 object RpgContent {
     /** Turns before the final battle starts by itself, for both heroes together. */
@@ -42,6 +48,12 @@ object RpgContent {
 
     /** Who may hold the castle. An Ogre Lord there is too much for most heroes to beat in time. */
     val castleGuardians = listOf("wyrm", "lich")
+
+    /**
+     * Extra HP for the castle's guardian over the same monster in a lair. A first attack usually
+     * fails, but its wounds last, so attacking early risks softening it up for the rival.
+     */
+    const val GUARDIAN_HP = 12
 
     /** Extra defence in the final battle for the hero who took the castle. */
     const val CASTLE_DEFENSE = 2
@@ -113,6 +125,12 @@ object RpgContent {
     )
     val monstersById: Map<String, MonsterDef> = monsters.associateBy { it.id }
     val rosterByTier: Map<Int, List<MonsterDef>> = monsters.groupBy { it.tier }
+
+    /** The stats [monsterId] fights with at [placeId]: the castle makes its guardian tougher. */
+    fun monsterAt(placeId: Int, monsterId: String): MonsterDef {
+        val monster = monstersById.getValue(monsterId)
+        return if (placeId == RpgWorld.CASTLE) monster.copy(maxHp = monster.maxHp + GUARDIAN_HP) else monster
+    }
 
     fun quirkDescription(monster: MonsterDef): String? = when (monster.quirk) {
         "alwaysFirst" -> "Always strikes first"

@@ -78,9 +78,9 @@ class Combatant(
             )
         }
 
-        fun ofMonster(monster: MonsterDef): Combatant = Combatant(
+        fun ofMonster(monster: MonsterDef, hp: Int = monster.maxHp): Combatant = Combatant(
             id = MONSTER_ACTOR,
-            hp = monster.maxHp,
+            hp = hp,
             maxHp = monster.maxHp,
             attack = monster.attack,
             defense = monster.defense,

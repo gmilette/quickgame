@@ -176,6 +176,38 @@ class RpgEngineTest {
     }
 
     @Test
+    fun onlyTheCastleGuardianKeepsItsWounds() {
+        val base = initial(3L)
+        // Hits hard enough to hurt anything here, but falls to the first blow.
+        fun glassCannon(hero: Hero) = hero.copy(attack = 12, defense = 0, agility = 99, hp = 1)
+        val gate = RpgWorld.neighbours(base.roads, RpgWorld.CASTLE).first()
+        val start = base.withHero("a", ::glassCannon).copy(positions = base.positions + ("a" to gate))
+        val guardian = assertNotNull(base.places[RpgWorld.CASTLE].guard())
+        assertEquals(RpgContent.monstersById.getValue(guardian.id).maxHp + RpgContent.GUARDIAN_HP, guardian.maxHp)
+
+        val once = move(start, "a", RpgWorld.CASTLE)
+        val fight = assertNotNull(once.lastEncounter)
+        assertEquals(false, fight.won)
+        assertEquals(0, fight.monsterWounds)
+        val wounds = once.places[RpgWorld.CASTLE].wounds
+        assertEquals(fight.turns.filter { it.actor == "a" }.sumOf { it.damage }, wounds)
+        assertTrue(wounds > 0)
+
+        // The rival now meets a wounded guardian.
+        val rival = once.withHero("b", ::glassCannon).copy(positions = once.positions + ("b" to gate))
+        val twice = move(rival, "b", RpgWorld.CASTLE)
+        assertEquals(wounds, assertNotNull(twice.lastEncounter).monsterWounds)
+        assertTrue(twice.places[RpgWorld.CASTLE].wounds > wounds)
+
+        val lair = base.places.first { it.id !in RpgWorld.homes && it.tier == 3 }.id
+        val beside = base.withHero("a", ::glassCannon)
+            .copy(positions = base.positions + ("a" to RpgWorld.neighbours(base.roads, lair).first()))
+        val after = move(beside, "a", lair)
+        assertEquals(false, assertNotNull(after.lastEncounter).won)
+        assertEquals(0, after.places[lair].wounds)
+    }
+
+    @Test
     fun gamesFromBeforeTheWorldMapStillLoadButTakeNoTurns() {
         val hero = RpgJson.json.encodeToString(Progression.newHero())
         val old = """{"phase":"hunt","pickIndex":0,"draftOrder":["a","b"],"squares":[{"id":0,"tier":1,"monsterId":"ooze","claimedBy":null}],
