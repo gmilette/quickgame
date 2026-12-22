@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -459,6 +463,33 @@ private fun BackBar(
     }
 }
 
+/** A "?" that opens how to play [ui]'s game. Shows nothing for a game without help. */
+@Composable
+private fun HelpButton(ui: GameUi, title: String) {
+    if (ui.help.isEmpty()) return
+    var open by remember(ui) { mutableStateOf(false) }
+    // Narrower than a normal button, to leave room for the title.
+    TextButton(onClick = { open = true }, Modifier.width(48.dp), contentPadding = PaddingValues()) { Text("?") }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("CLOSE") } },
+            title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    for (paragraph in ui.help) Text(paragraph, style = MaterialTheme.typography.bodyLarge)
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
 @Composable
 private fun PickGameScreen(registry: GameRegistry, onPick: (GameDefinition) -> Unit, onBack: () -> Unit) {
     val choices = registry.all.values.toList()
@@ -559,6 +590,7 @@ private fun PracticeScreen(
 
     Column(Modifier.fillMaxSize()) {
         BackBar("${gameName(registry, practice.gameType, practice.variant)} (practice)", onBack) {
+            HelpButton(uiRegistry[practice.gameType], gameName(registry, practice.gameType))
             if (game.status == GameStatus.ACTIVE) {
                 TextButton(onClick = {
                     if (confirmResign) {
@@ -762,6 +794,7 @@ private fun GameHostScreen(
     val current = game
     Column(Modifier.fillMaxSize()) {
         BackBar(current?.let { gameName(registry, it.gameType) } ?: "", onBack) {
+            if (current != null) HelpButton(uiRegistry[current.gameType], gameName(registry, current.gameType))
             if (current != null && current.status == GameStatus.ACTIVE) {
                 TextButton(onClick = {
                     if (confirmResign) {

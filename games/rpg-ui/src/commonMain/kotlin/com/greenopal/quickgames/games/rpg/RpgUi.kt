@@ -47,6 +47,17 @@ private const val WIN_CHANCE_SAMPLES = 200
 object RpgUi : GameUi {
     override val gameType = GameType.MINI_RPG
 
+    override val help = listOf(
+        "Fight your way to the castle in the middle of the map before your rival does.",
+        "Each turn, follow a glowing road to the next place. Tap it to go there. Beat the monster to move in, " +
+            "or lose and be driven back with half your HP. Safe places restore all your HP.",
+        "Drag the map to look around, or tap the small map in the corner to jump. Tap any monster to scout it.",
+        "Herbs heal you by themselves when your HP runs low.",
+        "The castle's guardian keeps its wounds when it wins, so your rival can finish what you started. " +
+            "Beating it heals you, gives you +${RpgContent.CASTLE_DEFENSE} Defense and starts the final battle.",
+        "The final battle also starts when the turns run out. Whoever wins it wins the game."
+    )
+
     @Composable
     override fun GameScreen(game: GameDoc, myUid: String, onSubmit: (String) -> Unit) {
         val state = remember(game.stateJson) { RpgJson.json.decodeFromString<RpgState>(game.stateJson) }
@@ -152,16 +163,6 @@ object RpgUi : GameUi {
                         lootDecision = if (me.pendingLoot != null) lootDecision else null
                     )
                     onSubmit(RpgJson.json.encodeToString(turn))
-                }
-                if (hunting) {
-                    Text(
-                        if (myTurn) {
-                            "Follow a glowing road towards the castle. Drag the map to look around, and tap any place to scout it."
-                        } else {
-                            "Drag the map to look around, and tap any place to scout it."
-                        },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
                 }
                 Box(Modifier.fillMaxWidth()) {
                     WorldMap(

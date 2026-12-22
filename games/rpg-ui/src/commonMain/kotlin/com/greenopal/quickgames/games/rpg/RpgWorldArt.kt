@@ -9,8 +9,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -73,14 +73,31 @@ internal object RpgWorldArt {
     private fun shore(x: Int, y: Int): Double {
         val dx = abs(x - SIZE / 2) / (SIZE / 2 - 5.0)
         val dy = abs(y - SIZE / 2) / (SIZE / 2 - 5.0)
-        val edge = (dx.pow(4) + dy.pow(4)).pow(0.25)
+        val edge = sqrt(sqrt(dx * dx * dx * dx + dy * dy * dy * dy))
+        // Too far inland for the noise to matter. This runs for every pixel, so it has to be quick.
+        if (edge < 0.85) return edge
         return edge + 0.05 * noise(x.toDouble(), y.toDouble(), 22.0, 1) + 0.025 * noise(x.toDouble(), y.toDouble(), 8.0, 2)
     }
 
+    private val siteX = DoubleArray(RpgWorld.sites.size) { RpgWorld.sites[it].x.toDouble() }
+    private val siteY = DoubleArray(RpgWorld.sites.size) { RpgWorld.sites[it].y.toDouble() }
+
+    /** The biome of the nearest place, with wavy borders. This runs for every pixel, so it has to be quick. */
     private fun biomeAt(x: Int, y: Int): Biome {
         val wx = x + 9 * noise(x.toDouble(), y.toDouble(), 16.0, 3)
         val wy = y + 9 * noise(x.toDouble(), y.toDouble(), 16.0, 4)
-        return RpgWorld.sites.minBy { hypot(it.x - wx, it.y - wy) }.biome
+        var nearest = 0
+        var least = Double.MAX_VALUE
+        for (i in siteX.indices) {
+            val dx = siteX[i] - wx
+            val dy = siteY[i] - wy
+            val squared = dx * dx + dy * dy
+            if (squared < least) {
+                least = squared
+                nearest = i
+            }
+        }
+        return RpgWorld.sites[nearest].biome
     }
 
     private fun ground(biome: Biome): Pair<Char, Char> = when (biome) {
