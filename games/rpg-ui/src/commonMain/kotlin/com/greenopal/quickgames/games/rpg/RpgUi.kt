@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +57,14 @@ object RpgUi : GameUi {
         val me = state.heroes[myUid] ?: return
         val opponent = state.heroes.getValue(opponentUid)
         val myTurn = game.isMyTurn(myUid)
+        if (state.places.isEmpty()) {
+            Text(
+                "This game was started before the world map was added, so it can't be continued. Resign and start a new one.",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(12.dp)
+            )
+            return
+        }
 
         var selected by remember(state.pickIndex) { mutableStateOf<Int?>(null) }
         var boonChoices by remember(state.pickIndex) { mutableStateOf(mapOf<Int, String>()) }
@@ -75,7 +82,7 @@ object RpgUi : GameUi {
         ) {
             Text(
                 text = if (state.finalBattle != null && !readyForFinal && game.status != GameStatus.FORFEITED) {
-                    "The hunt is over"
+                    "The journey is over"
                 } else {
                     statusText(game, state, myUid, myTurn, names[opponentUid] ?: "Opponent")
                 },
@@ -93,22 +100,20 @@ object RpgUi : GameUi {
                 if (lootDecision != null) hero = Progression.resolveLoot(hero, lootDecision, SeededRng(1L))
                 hero
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroPanel("You", shownMe, mine = true, Modifier.weight(1f))
-                HeroPanel(names[opponentUid] ?: "Opponent", opponent, mine = false, Modifier.weight(1f))
-            }
-
             val finalBattle = state.finalBattle
-            if (finalBattle != null) {
-                if (readyForFinal) {
-                    key("final") { FinalBattleScene(finalBattle, me, opponent, myUid, names) }
-                } else {
-                    FinalBattleReadyPopup(names[opponentUid] ?: "Opponent") { readyForFinal = true }
-                }
+            // Until the final battle has played, show HP as it was before it, not the outcome.
+            fun beforeFinal(uid: String, hero: Hero): Hero =
+                if (finalBattle == null || readyForFinal) hero else hero.copy(hp = finalBattle.startHp[uid] ?: hero.hp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeroPanel("You", beforeFinal(myUid, shownMe), mine = true, Modifier.weight(1f))
+                HeroPanel(names[opponentUid] ?: "Opponent", beforeFinal(opponentUid, opponent), mine = false, Modifier.weight(1f))
+            }
+            if (finalBattle != null && readyForFinal) {
+                key("final") { FinalBattleScene(finalBattle, me, opponent, myUid, names) }
             }
 
             // Your own new fights play over the map as they come in, one after another. The
-            // opponent's don't play by themselves; tap a finished square to watch its fight.
+            // opponent's don't play by themselves; tap a cleared place to watch its fight.
             val encounter = state.lastEncounter
             val pickAtOpen = remember { encounter?.pickIndex }
             var fightQueue by remember { mutableStateOf(listOf<Encounter>()) }
@@ -120,31 +125,72 @@ object RpgUi : GameUi {
                 }
             }
             val playing = fightQueue.firstOrNull()
+            // Heroes set off once no fight or choice covers the map, so you see them walk.
+            var shownPositions by remember { mutableStateOf(state.positions) }
+            val choosing = myTurn && !choicesComplete
+            LaunchedEffect(state.positions, fightQueue.isEmpty(), choosing) {
+                if (fightQueue.isEmpty() && !choosing) shownPositions = state.positions
+            }
 
-            if (state.phase == "hunt" && game.status == GameStatus.ACTIVE) {
+            // The map stays up after the hunt until the player is ready for the final battle.
+            val hunting = state.phase == "hunt" && game.status == GameStatus.ACTIVE
+            if (hunting || (finalBattle != null && !readyForFinal)) {
                 // After your fight, pop-ups over the map ask for each level-up boon, then what to do
                 // with any loot. Each closes as soon as you choose.
                 val nextOffer = me.pendingOffers.indices.firstOrNull { it !in boonChoices }
                 val lootToDecide = me.pendingLoot?.takeIf { lootDecision == null }
-                val square = selected?.let { state.squares[it] }
-                if (myTurn && square == null && playing == null && nextOffer == null && lootToDecide == null) {
+                val place = selected?.let { state.places[it] }
+                val moves = if (hunting && myTurn && !submitted) state.movesFor(myUid) else emptyList()
+                fun watchFight(placeId: Int) {
+                    state.encounterAt(placeId)?.let { fightQueue = listOf(it) }
+                }
+                fun travel(placeId: Int) {
+                    submitted = true
+                    val turn = HuntTurn(
+                        placeId = placeId,
+                        boonChoices = me.pendingOffers.indices.map { boonChoices.getValue(it) },
+                        lootDecision = if (me.pendingLoot != null) lootDecision else null
+                    )
+                    onSubmit(RpgJson.json.encodeToString(turn))
+                }
+                if (hunting) {
                     Text(
-                        "Tap a monster to attack it, or a finished square to watch its fight.",
+                        if (myTurn) {
+                            "Fight your way to the castle. Tap a place at the end of a glowing road to go there, or any other to scout it."
+                        } else {
+                            "Tap any place to scout it."
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
                 Box(Modifier.fillMaxWidth()) {
-                    Grid(
-                        state, myUid, selected,
-                        enabled = myTurn && !submitted,
-                        onReplay = { id -> state.encounterOn(id)?.let { fightQueue = listOf(it) } }
-                    ) { selected = it }
+                    WorldMap(
+                        state, myUid, shownPositions, moves, selected,
+                        onTap = { id ->
+                            // Taps on the blank parts of a pop-up reach the map under it: ignore them.
+                            val covered = playing != null || choosing || place != null || finalBattle != null
+                            when {
+                                covered -> Unit
+                                state.places[id].guard() != null || id in moves -> selected = id
+                                // Nothing to decide at a cleared place out of reach: just show its fight.
+                                else -> watchFight(id)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     if (playing != null) {
                         key(playing.pickIndex) {
                             EncounterScene(playing, state, myUid, names, Modifier.matchParentSize()) {
                                 fightQueue = fightQueue.drop(1)
                             }
                         }
+                    } else if (finalBattle != null) {
+                        val holder = finalBattle.castleHolder
+                        FinalBattleReadyPopup(
+                            opponentName = names[opponentUid] ?: "Opponent",
+                            castleHolder = holder?.let { names[it] ?: "Opponent" },
+                            modifier = Modifier.matchParentSize()
+                        ) { readyForFinal = true }
                     } else if (myTurn && nextOffer != null) {
                         BoonPopup(
                             offer = me.pendingOffers[nextOffer],
@@ -153,27 +199,36 @@ object RpgUi : GameUi {
                         ) { boonChoices = boonChoices + (nextOffer to it) }
                     } else if (myTurn && lootToDecide != null) {
                         LootPopup(me, lootToDecide, Modifier.matchParentSize()) { lootDecision = it }
-                    } else if (square != null) {
-                        val monster = RpgContent.monstersById.getValue(square.monsterId)
-                        val preview = remember(me, boonChoices, lootDecision, choicesComplete) {
-                            if (choicesComplete) previewHero(me, boonChoices, lootDecision) else me
-                        }
-                        val winChance = remember(preview, monster) { winChance(preview, monster) }
-                        AttackPopup(
-                            monster = monster,
-                            winChance = winChance,
-                            blockedReason = if (me.pendingLoot != null && lootDecision == null) "Decide on your loot first" else null,
-                            submitted = submitted,
-                            modifier = Modifier.matchParentSize(),
-                            onBack = { selected = null }
-                        ) {
-                            submitted = true
-                            val turn = HuntTurn(
-                                squareId = square.id,
-                                boonChoices = me.pendingOffers.indices.map { boonChoices.getValue(it) },
-                                lootDecision = if (me.pendingLoot != null) lootDecision else null
-                            )
-                            onSubmit(RpgJson.json.encodeToString(turn))
+                    } else if (place != null) {
+                        val monster = place.guard()
+                        if (monster != null) {
+                            val preview = remember(me, boonChoices, lootDecision, choicesComplete) {
+                                if (choicesComplete) previewHero(me, boonChoices, lootDecision) else me
+                            }
+                            val winChance = remember(preview, monster) { winChance(preview, monster) }
+                            AttackPopup(
+                                place = place,
+                                monster = monster,
+                                winChance = winChance,
+                                blockedReason = when {
+                                    submitted -> null
+                                    !myTurn -> "Wait for your turn"
+                                    place.id !in moves -> "No road leads here from where you stand"
+                                    else -> null
+                                },
+                                submitted = submitted,
+                                modifier = Modifier.matchParentSize(),
+                                onBack = { selected = null }
+                            ) { travel(place.id) }
+                        } else {
+                            RestPopup(
+                                name = RpgWorld.sites[place.id].name,
+                                hasFight = state.encounterAt(place.id) != null,
+                                submitted = submitted,
+                                modifier = Modifier.matchParentSize(),
+                                onBack = { selected = null },
+                                onWatch = { watchFight(place.id) }
+                            ) { travel(place.id) }
                         }
                     }
                 }
@@ -182,14 +237,15 @@ object RpgUi : GameUi {
     }
 
     private fun statusText(game: GameDoc, state: RpgState, myUid: String, myTurn: Boolean, opponentName: String): String {
-        val picksLeft = RpgContent.TOTAL_PICKS - state.pickIndex
+        val left = state.turnsLeft(myUid)
+        val turnsLeft = if (left == 1) "1 turn left" else "$left turns left"
         return when {
             game.status == GameStatus.FORFEITED && game.winnerUid == myUid -> "Opponent forfeited - you win!"
             game.status == GameStatus.FORFEITED -> "Forfeited - you lose"
             state.winner == myUid -> "You won the final battle!"
             state.winner != null -> "$opponentName won the final battle"
-            myTurn -> if (picksLeft == 1) "1 pick left" else "$picksLeft picks left"
-            else -> "Waiting for $opponentName - $picksLeft picks left"
+            myTurn -> "Your move - $turnsLeft"
+            else -> "Waiting for $opponentName - you have $turnsLeft"
         }
     }
 
@@ -255,80 +311,45 @@ object RpgUi : GameUi {
         PixelImage(HeroImages.get(hero, mine), Modifier.size(56.dp).background(PixelPalette.background))
     }
 
-    /**
-     * The hunt map. Tapping an open square picks its monster (on your turn, when [enabled]);
-     * tapping a finished square, marked with crossed swords, replays its fight at any time.
-     */
+    /** A safe place one road away: go there to rest, or watch the fight that cleared it. */
     @Composable
-    private fun Grid(
-        state: RpgState,
-        myUid: String,
-        selected: Int?,
-        enabled: Boolean,
-        onReplay: (Int) -> Unit,
-        onSelect: (Int) -> Unit
+    private fun RestPopup(
+        name: String,
+        hasFight: Boolean,
+        submitted: Boolean,
+        modifier: Modifier,
+        onBack: () -> Unit,
+        onWatch: () -> Unit,
+        onGo: () -> Unit
     ) {
-        Column(Modifier.border(2.dp, PixelPalette.surface)) {
-            for (row in 0 until RpgContent.GRID_SIZE) {
-                Row {
-                    for (col in 0 until RpgContent.GRID_SIZE) {
-                        val square = state.squares[row * RpgContent.GRID_SIZE + col]
-                        val monster = RpgContent.monstersById.getValue(square.monsterId)
-                        val claimed = square.claimedBy != null
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .clickable(enabled = claimed || enabled) {
-                                    if (claimed) onReplay(square.id) else onSelect(square.id)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            PixelImage(TerrainImages[square.id], Modifier.fillMaxSize())
-                            if (claimed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-                            PixelImage(
-                                MonsterImages[monster.id],
-                                Modifier.fillMaxSize().padding(4.dp),
-                                alpha = if (claimed) 0.2f else 1f
-                            )
-                            if (square.id == selected) Box(Modifier.fillMaxSize().border(2.dp, PixelPalette.text))
-                            if (claimed) {
-                                PixelImage(BattleIcon.image, Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp))
-                                Text(
-                                    if (square.claimedBy == myUid) "YOU" else "OPP",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = PixelPalette.text.copy(alpha = 0.8f)
-                                )
-                            } else {
-                                TierPips(square.tier, Modifier.align(Alignment.TopStart).padding(3.dp))
-                            }
-                        }
-                    }
-                }
+        Column(
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.95f))
+                .border(2.dp, PixelPalette.primary)
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+        ) {
+            Text(name, style = MaterialTheme.typography.titleLarge, color = PixelPalette.primary, textAlign = TextAlign.Center)
+            Text(
+                "It is safe here. Going there takes your turn and restores all your HP.",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+            if (hasFight) {
+                ActionButton("WATCH THE FIGHT", enabled = !submitted, selected = false, modifier = Modifier.fillMaxWidth(), onClick = onWatch)
             }
-        }
-    }
-
-    /** One small square per tier, in the tier's colour, so difficulty shows without the name. */
-    @Composable
-    private fun TierPips(tier: Int, modifier: Modifier) {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            repeat(tier) {
-                Box(
-                    Modifier.size(8.dp)
-                        .background(PixelPalette.background)
-                        .padding(1.dp)
-                        .background(tierColor(tier))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("BACK", enabled = !submitted, selected = false, modifier = Modifier.weight(1f), onClick = onBack)
+                ActionButton(
+                    if (submitted) "WALKING..." else "GO AND REST",
+                    enabled = !submitted,
+                    selected = false,
+                    modifier = Modifier.weight(2f),
+                    onClick = onGo
                 )
             }
         }
-    }
-
-    private fun tierColor(tier: Int): Color = when (tier) {
-        1 -> PixelPalette.primary
-        2 -> PixelPalette.accent
-        3 -> PixelPalette.secondary
-        else -> PixelPalette.danger
     }
 
     /**
@@ -337,6 +358,7 @@ object RpgUi : GameUi {
      */
     @Composable
     private fun AttackPopup(
+        place: Place,
         monster: MonsterDef,
         winChance: Int,
         blockedReason: String?,
@@ -352,6 +374,7 @@ object RpgUi : GameUi {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
+            Text(RpgWorld.sites[place.id].name, style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(96.dp).background(PixelPalette.surface).border(2.dp, tierColor(monster.tier))) {
                     PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
@@ -359,9 +382,15 @@ object RpgUi : GameUi {
                 }
                 MonsterStats(monster, winChance, Modifier.weight(1f))
             }
-            if (blockedReason != null) {
-                Text(blockedReason, style = MaterialTheme.typography.bodyMedium, color = PixelPalette.secondary)
-            }
+            Text(
+                blockedReason ?: if (place.id == RpgWorld.CASTLE) {
+                    "Win to take the castle: you are healed and the final battle starts, with +${RpgContent.CASTLE_DEFENSE} Def for you."
+                } else {
+                    "Lose and you are driven back with half your HP."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = PixelPalette.secondary
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton("BACK", enabled = !submitted, selected = false, modifier = Modifier.weight(1f), onClick = onBack)
                 ActionButton(
@@ -512,21 +541,30 @@ object RpgUi : GameUi {
         )
     }
 
-    /** Shown once the hunt is over, before the final battle plays. FIGHT! starts it. */
+    /** Shown over the map once the hunt is over, before the final battle plays. FIGHT! starts it. */
     @Composable
-    private fun FinalBattleReadyPopup(opponentName: String, onReady: () -> Unit) {
+    private fun FinalBattleReadyPopup(
+        opponentName: String,
+        castleHolder: String?,
+        modifier: Modifier,
+        onReady: () -> Unit
+    ) {
         Column(
-            Modifier
-                .fillMaxWidth()
-                .background(PixelPalette.background.copy(alpha = 0.95f))
+            modifier
+                .background(PixelPalette.background.copy(alpha = 0.9f))
                 .border(2.dp, PixelPalette.danger)
                 .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
             Text("THE FINAL BATTLE", style = MaterialTheme.typography.titleLarge, color = PixelPalette.danger)
+            val how = when (castleHolder) {
+                null -> "Night falls and nobody has taken the castle. You meet $opponentName before its gates."
+                "You" -> "You have taken the castle! $opponentName storms the walls to throw you out."
+                else -> "$castleHolder has taken the castle! Storm the walls and throw them out."
+            }
             Text(
-                "The hunt is over. Your hero now faces $opponentName in the final battle.\nAre you ready?",
+                "$how\nAre you ready?",
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center
             )
@@ -756,10 +794,11 @@ object RpgUi : GameUi {
 
     private fun encounterSummary(encounter: Encounter, heroName: String): String {
         if (!encounter.won) {
-            return "$heroName ${if (heroName == "You") "were" else "was"} defeated. HP restored, nothing gained."
+            return "$heroName ${if (heroName == "You") "were" else "was"} defeated and driven back with half HP."
         }
         return buildString {
-            append("Victory! +${encounter.xpGained} XP.")
+            append(if (encounter.placeId == RpgWorld.CASTLE) "The castle is taken!" else "Victory!")
+            append(" +${encounter.xpGained} XP.")
             encounter.dropItem?.let { item ->
                 append(" Found ${RpgContent.itemLabel(item)}")
                 append(if (encounter.autoEquipped) " (equipped)." else ".")

@@ -11,22 +11,54 @@ import kotlin.test.assertTrue
 
 class RpgPracticeTest {
 
+    private fun newMatch(seed: Long) =
+        LocalMatch(RpgDefinition, "standard", listOf("me" to "Me", "bot" to "Bot"), Random(seed))
+
+    private fun stateOf(match: LocalMatch): RpgState = RpgJson.json.decodeFromString(match.stateJson)
+
     @Test
     fun practiceBotPlaysToTheEnd() {
-        for (variant in RpgDefinition.configVariants) {
-            for (seed in 1L..10L) {
-                val match = LocalMatch(RpgDefinition, variant, listOf("me" to "Me", "bot" to "Bot"), Random(seed))
-                var turns = 0
-                while (match.status == GameStatus.ACTIVE && turns < RpgContent.TOTAL_PICKS + 5) {
-                    val active = match.activePlayerId!!
-                    assertTrue(match.playBot(active), "$variant seed $seed: bot turn rejected on turn $turns")
-                    turns += 1
-                }
-                assertEquals(GameStatus.COMPLETE, match.status, "$variant seed $seed did not finish")
-                assertEquals(RpgContent.TOTAL_PICKS, turns, "$variant seed $seed took $turns picks")
-                assertNotNull(match.winnerUid, "$variant seed $seed has no winner")
+        for (seed in 1L..10L) {
+            val match = newMatch(seed)
+            while (match.status == GameStatus.ACTIVE) {
+                assertTrue(match.playBot(match.activePlayerId!!), "seed $seed: bot turn rejected on turn ${match.round}")
             }
+            assertEquals(GameStatus.COMPLETE, match.status, "seed $seed did not finish")
+            assertTrue(match.round <= RpgContent.TOTAL_PICKS, "seed $seed took ${match.round} turns")
+            assertNotNull(match.winnerUid, "seed $seed has no winner")
         }
+    }
+
+    /** Two bots should race to the castle, usually take it in time, and have even odds whoever goes first. */
+    @Test
+    fun botGamesAreARaceForTheCastle() {
+        val games = 200
+        var castleTaken = 0
+        var firstPlayerWins = 0
+        var holderWins = 0
+        var turns = 0
+        var levels = 0
+        var rests = 0
+        for (seed in 1L..games.toLong()) {
+            val match = newMatch(seed)
+            while (match.status == GameStatus.ACTIVE) match.playBot(match.activePlayerId!!)
+            val state = stateOf(match)
+            val holder = assertNotNull(state.finalBattle).castleHolder
+            if (holder != null) castleTaken += 1
+            if (holder != null && holder == state.winner) holderWins += 1
+            if (state.winner == state.draftOrder[0]) firstPlayerWins += 1
+            turns += match.round
+            levels += state.heroes.values.sumOf { it.level }
+            rests += match.round - state.encounters.size
+        }
+        val summary = "castle taken $castleTaken, holder won $holderWins, first player won $firstPlayerWins of $games; " +
+            "${turns / games.toDouble()} turns, level ${levels / 2.0 / games}, ${rests / games.toDouble()} rests"
+        println("RPG bot games: $summary")
+        assertTrue(castleTaken * 100 >= games * 70, summary)
+        // Bots only take the castle when they expect to win the battle it starts, so this is high.
+        assertTrue(holderWins * 100 >= castleTaken * 60, summary)
+        assertTrue(firstPlayerWins * 100 in games * 40..games * 60, summary)
+        assertTrue(turns in games * 12..games * 22, summary)
     }
 
     @Test
@@ -35,28 +67,27 @@ class RpgPracticeTest {
         var botWins = 0
         for (seed in 1L..games.toLong()) {
             val rng = SeededRng(seed * 104729 + 7)
-            val match = LocalMatch(RpgDefinition, "standard", listOf("me" to "Me", "bot" to "Bot"), Random(seed))
+            val match = newMatch(seed)
             while (match.status == GameStatus.ACTIVE) {
                 val active = match.activePlayerId!!
                 if (active == "bot") {
                     assertTrue(match.playBot(active), "seed $seed: bot turn rejected")
                 } else {
-                    val state = RpgJson.json.decodeFromString<RpgState>(match.viewFor(active))
-                    assertEquals(emptyList(), match.submit(active, randomTurn(state, active, rng)))
+                    assertEquals(emptyList(), match.submit(active, randomTurn(stateOf(match), active, rng)))
                 }
             }
             assertEquals(GameStatus.COMPLETE, match.status)
             if (match.winnerUid == "bot") botWins += 1
         }
-        assertTrue(botWins * 10 >= games * 7, "bot won only $botWins of $games against random play")
+        assertTrue(botWins * 10 >= games * 8, "bot won only $botWins of $games against random play")
     }
+}
 
-    private fun randomTurn(state: RpgState, uid: String, rng: SeededRng): String {
-        val hero = state.heroes.getValue(uid)
-        val open = state.squares.filter { it.claimedBy == null }
-        val square = open[rng.nextInt(open.size)].id
-        val boons = hero.pendingOffers.map { it[rng.nextInt(it.size)] }
-        val loot = if (hero.pendingLoot == null) null else if (rng.nextInt(2) == 0) "EQUIP" else "CONVERT"
-        return RpgJson.json.encodeToString(HuntTurn(square, boons, loot))
-    }
+/** A legal turn picked at random. */
+internal fun randomTurn(state: RpgState, uid: String, rng: SeededRng): String {
+    val hero = state.heroes.getValue(uid)
+    val moves = state.movesFor(uid)
+    val boons = hero.pendingOffers.map { it[rng.nextInt(it.size)] }
+    val loot = if (hero.pendingLoot == null) null else if (rng.nextInt(2) == 0) "EQUIP" else "CONVERT"
+    return RpgJson.json.encodeToString(HuntTurn(moves[rng.nextInt(moves.size)], boons, loot))
 }

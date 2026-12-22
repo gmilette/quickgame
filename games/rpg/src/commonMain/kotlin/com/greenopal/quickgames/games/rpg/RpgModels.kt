@@ -50,13 +50,20 @@ data class EffectiveStats(
     val critDamagePercent: Int
 )
 
+/**
+ * What a game has put at [RpgWorld.sites]`[id]`. A home village has no monster ([tier] 0).
+ * [clearedBy] is whoever beat the monster; from then on anyone can rest there.
+ */
 @Serializable
-data class Square(
+data class Place(
     val id: Int,
     val tier: Int,
-    val monsterId: String,
-    val claimedBy: String?
-)
+    val monsterId: String?,
+    val clearedBy: String?
+) {
+    /** The monster still standing here, if any. */
+    fun guard(): MonsterDef? = if (clearedBy == null) monsterId?.let { RpgContent.monstersById.getValue(it) } else null
+}
 
 @Serializable
 data class BattleTurn(
@@ -73,7 +80,7 @@ data class BattleTurn(
 data class Encounter(
     val pickIndex: Int,
     val uid: String,
-    val squareId: Int,
+    val placeId: Int = -1,
     val monsterId: String,
     val heroStartHp: Int,
     val heroMaxHp: Int,
@@ -93,32 +100,45 @@ data class FinalBattle(
     val startHp: Map<String, Int>,
     val turns: List<BattleTurn>,
     val winner: String,
-    val winReason: String
+    val winReason: String,
+    /** Whoever took the castle, fighting with its defence bonus. Null if nobody did in time. */
+    val castleHolder: String? = null
 )
 
+/** Games saved before the world map have no [places], [roads] or [positions]. */
 @Serializable
 data class RpgState(
     val phase: String,
     val pickIndex: Int,
     val draftOrder: List<String>,
-    val squares: List<Square>,
+    val places: List<Place> = emptyList(),
+    val roads: List<Road> = emptyList(),
+    /** The place each hero is standing on. */
+    val positions: Map<String, Int> = emptyMap(),
     val heroes: Map<String, Hero>,
     val lastEncounter: Encounter?,
     val finalBattle: FinalBattle?,
     val winner: String?,
     val winReason: String?,
-    /** Every hunt fight so far, oldest first, so any finished square can be replayed. */
+    /** Every hunt fight so far, oldest first, so the fight at any cleared place can be replayed. */
     val encounters: List<Encounter> = emptyList()
 ) {
     fun activePlayer(): String? = draftOrder.getOrNull(pickIndex)
 
-    /** The fight fought on [squareId], if it has been fought. */
-    fun encounterOn(squareId: Int): Encounter? = encounters.lastOrNull { it.squareId == squareId }
+    /** The last fight fought at [placeId], if there has been one. */
+    fun encounterAt(placeId: Int): Encounter? = encounters.lastOrNull { it.placeId == placeId }
+
+    /** The places [uid] can move to: one road away from where they stand. */
+    fun movesFor(uid: String): List<Int> = positions[uid]?.let { RpgWorld.neighbours(roads, it) }.orEmpty()
+
+    /** How many turns [uid] has left, counting the current one. */
+    fun turnsLeft(uid: String): Int = draftOrder.drop(pickIndex).count { it == uid }
 }
 
+/** Walk to [placeId], one road away, and fight or rest there. */
 @Serializable
 data class HuntTurn(
-    val squareId: Int,
+    val placeId: Int,
     val boonChoices: List<String> = emptyList(),
     val lootDecision: String? = null
 )

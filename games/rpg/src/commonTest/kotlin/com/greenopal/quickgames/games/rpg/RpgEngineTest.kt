@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RpgEngineTest {
@@ -17,14 +18,25 @@ class RpgEngineTest {
 
     private fun decode(stateJson: String): RpgState = RpgJson.json.decodeFromString(stateJson)
 
-    private fun randomTurn(state: RpgState, uid: String, rng: SeededRng): String {
-        val hero = state.heroes.getValue(uid)
-        val open = state.squares.filter { it.claimedBy == null }
-        val square = open[rng.nextInt(open.size)].id
-        val boons = hero.pendingOffers.map { it[rng.nextInt(it.size)] }
-        val loot = if (hero.pendingLoot == null) null else if (rng.nextInt(2) == 0) "EQUIP" else "CONVERT"
-        return RpgJson.json.encodeToString(HuntTurn(square, boons, loot))
+    private fun initial(seed: Long): RpgState = decode(RpgDefinition.initialStateJson(config, players, seed))
+
+    private fun errors(state: RpgState, turn: String, uid: String): List<String> =
+        when (val result = RpgEngine.validate(RpgJson.json.encodeToString(state), turn, uid, config)) {
+            is EngineValidation.Invalid -> result.errors
+            EngineValidation.Valid -> emptyList()
+        }
+
+    private fun move(state: RpgState, uid: String, to: Int, seed: Long = 9L): RpgState {
+        val turn = RpgJson.json.encodeToString(HuntTurn(to))
+        assertEquals(emptyList(), errors(state, turn, uid))
+        return decode(RpgEngine.apply(RpgJson.json.encodeToString(state), turn, uid, seed, config).stateJson)
     }
+
+    private fun RpgState.withHero(uid: String, change: (Hero) -> Hero) =
+        copy(heroes = heroes + (uid to change(heroes.getValue(uid))))
+
+    /** Strong enough to beat anything. */
+    private fun champion(hero: Hero) = hero.copy(attack = 200, defense = 200, hp = 500, maxHp = 500)
 
     private fun playRandomGame(seed: Long): Pair<RpgState, List<String>> {
         val rng = SeededRng(seed * 7919 + 13)
@@ -42,44 +54,54 @@ class RpgEngineTest {
             status = result.status
             trace += stateJson
             turns += 1
-            assertTrue(turns <= RpgContent.TOTAL_PICKS, "game ran past 20 picks")
+            assertTrue(turns <= RpgContent.TOTAL_PICKS, "game ran past ${RpgContent.TOTAL_PICKS} turns")
         }
         return decode(stateJson) to trace
     }
 
     @Test
-    fun mapIsMirroredWithTierFourCentre() {
-        val squares = MapGen.generateSquares(42L)
-        assertEquals(25, squares.size)
-        assertEquals(4, squares[12].tier)
-        for (i in 0 until 12) assertEquals(squares[i].tier, squares[24 - i].tier)
-        assertEquals(mapOf(1 to 8, 2 to 8, 3 to 6, 4 to 3), squares.groupingBy { it.tier }.eachCount())
+    fun theWorldIsTheSameJourneyFromBothEnds() {
+        val layouts = mutableSetOf<Set<Road>>()
+        for (seed in 1L..100L) {
+            val state = initial(seed)
+            assertEquals(RpgWorld.sites.size, state.places.size)
+            assertEquals(4, state.places[RpgWorld.CASTLE].tier)
+            assertTrue(RpgWorld.homes.all { state.places[it].guard() == null })
+            for (place in state.places) assertEquals(place.tier, state.places[RpgWorld.mirror(place.id)].tier)
+
+            val pairs = state.roads.map { setOf(it.a, it.b) }.toSet()
+            assertEquals(state.roads.size, pairs.size, "seed $seed has a road twice")
+            assertEquals(pairs, pairs.map { road -> road.map { RpgWorld.mirror(it) }.toSet() }.toSet())
+            assertTrue(state.places.all { RpgWorld.neighbours(state.roads, it.id).size >= 2 }, "seed $seed has a dead end")
+            val distances = RpgWorld.homes.map { RpgWorld.distances(state.roads, it) }
+            assertTrue(distances.all { it.size == state.places.size }, "seed $seed has places cut off")
+            assertTrue(distances.all { it.getValue(RpgWorld.CASTLE) in 4..5 }, "seed $seed castle distance")
+            layouts += state.roads.toSet()
+        }
+        assertTrue(layouts.size > 20, "only ${layouts.size} road layouts in 100 games")
     }
 
     @Test
-    fun draftOrderIsSnake() {
-        val state = decode(RpgDefinition.initialStateJson(config, players, 1L))
+    fun heroesStartAtOppositeVillagesAndTakeTurnsInSnakeOrder() {
+        val state = initial(1L)
+        assertEquals(mapOf("a" to RpgWorld.homes[0], "b" to RpgWorld.homes[1]), state.positions)
         assertEquals(listOf("a", "b", "b", "a", "a", "b", "b", "a"), state.draftOrder.take(8))
-        assertEquals(10, state.draftOrder.count { it == "a" })
+        assertEquals(RpgContent.TOTAL_PICKS / 2, state.turnsLeft("a"))
     }
 
     @Test
     fun randomGamesAlwaysFinishWithAWinner() {
-        var totalLevels = 0
         for (seed in 1L..200L) {
             val (state, _) = playRandomGame(seed)
             assertEquals("complete", state.phase)
-            assertEquals(20, state.pickIndex)
             assertNotNull(state.winner)
-            assertNotNull(state.finalBattle)
-            assertEquals(20, state.squares.count { it.claimedBy != null })
+            val final = assertNotNull(state.finalBattle)
+            assertTrue(state.pickIndex == RpgContent.TOTAL_PICKS || final.castleHolder != null)
             for (hero in state.heroes.values) {
                 assertTrue(hero.pendingOffers.isEmpty() && hero.pendingLoot == null)
                 assertTrue(hero.hp <= hero.maxHp)
-                totalLevels += hero.level
             }
         }
-        assertTrue(totalLevels / 400.0 > 3.0, "random play should still gain levels, got ${totalLevels / 400.0}")
     }
 
     @Test
@@ -91,32 +113,74 @@ class RpgEngineTest {
 
     @Test
     fun rejectsBadTurns() {
-        val initial = RpgDefinition.initialStateJson(config, players, 5L)
-        fun errors(turn: String, uid: String) =
-            (RpgEngine.validate(initial, turn, uid, config) as EngineValidation.Invalid).errors
-        assertEquals(listOf("malformedSubmission"), errors("""{"nope":1}""", "a"))
-        assertEquals(listOf("notActivePlayer"), errors("""{"squareId":0}""", "b"))
-        assertEquals(listOf("squareOutOfRange"), errors("""{"squareId":25}""", "a"))
-        assertEquals(listOf("boonChoicesNotOwed"), errors("""{"squareId":0,"boonChoices":["MIGHT"]}""", "a"))
-        assertEquals(listOf("noLootPending"), errors("""{"squareId":0,"lootDecision":"EQUIP"}""", "a"))
-        val afterPick = RpgEngine.apply(initial, """{"squareId":0}""", "a", 9L, config).stateJson
-        assertEquals(
-            listOf("squareClaimed"),
-            (RpgEngine.validate(afterPick, """{"squareId":0}""", "b", config) as EngineValidation.Invalid).errors
-        )
+        val state = initial(5L)
+        val open = state.movesFor("a").first()
+        assertEquals(listOf("malformedSubmission"), errors(state, """{"nope":1}""", "a"))
+        assertEquals(listOf("notActivePlayer"), errors(state, """{"placeId":${state.movesFor("b").first()}}""", "b"))
+        assertEquals(listOf("placeOutOfRange"), errors(state, """{"placeId":99}""", "a"))
+        assertEquals(listOf("noRoadThere"), errors(state, """{"placeId":${RpgWorld.CASTLE}}""", "a"))
+        assertEquals(listOf("noRoadThere"), errors(state, """{"placeId":${RpgWorld.homes[0]}}""", "a"))
+        assertEquals(listOf("boonChoicesNotOwed"), errors(state, """{"placeId":$open,"boonChoices":["MIGHT"]}""", "a"))
+        assertEquals(listOf("noLootPending"), errors(state, """{"placeId":$open,"lootDecision":"EQUIP"}""", "a"))
     }
 
     @Test
-    fun losingAHuntFullyHealsAndGrantsNothing() {
-        val initial = decode(RpgDefinition.initialStateJson(config, players, 3L))
-        val tierFour = initial.squares.first { it.tier == 4 }.id
-        val result = RpgEngine.apply(RpgJson.json.encodeToString(initial), """{"squareId":$tierFour}""", "a", 1L, config)
-        val state = decode(result.stateJson)
-        val encounter = assertNotNull(state.lastEncounter)
-        assertEquals(false, encounter.won)
+    fun beatingAMonsterMovesTheHeroIn() {
+        val start = initial(3L).withHero("a", ::champion)
+        val to = start.movesFor("a").first()
+        val state = move(start, "a", to)
+        assertEquals(true, assertNotNull(state.lastEncounter).won)
+        assertEquals(to, state.positions["a"])
+        assertEquals("a", state.places[to].clearedBy)
+        assertNull(state.places[to].guard())
+        assertEquals(state.lastEncounter, state.encounterAt(to))
+    }
+
+    @Test
+    fun losingDrivesTheHeroBackWithHalfHp() {
+        val start = initial(3L).withHero("a") { it.copy(attack = 0, defense = 0, hp = 1) }
+        val to = start.movesFor("a").first()
+        val state = move(start, "a", to)
+        assertEquals(false, assertNotNull(state.lastEncounter).won)
+        assertEquals(RpgWorld.homes[0], state.positions["a"])
+        assertNotNull(state.places[to].guard())
         val hero = state.heroes.getValue("a")
-        assertEquals(hero.maxHp, hero.hp)
+        assertEquals(hero.maxHp / 2, hero.hp)
         assertEquals(0, hero.xp)
-        assertEquals("a", state.squares[tierFour].claimedBy)
+    }
+
+    @Test
+    fun walkingToASafePlaceRestsWithoutAFight() {
+        val base = initial(3L)
+        val from = base.movesFor("a").first()
+        val start = base.withHero("a") { it.copy(hp = 1) }.copy(positions = base.positions + ("a" to from))
+        val state = move(start, "a", RpgWorld.homes[0])
+        assertEquals(RpgWorld.homes[0], state.positions["a"])
+        assertEquals(RpgContent.HERO_MAX_HP, state.heroes.getValue("a").hp)
+        assertNull(state.lastEncounter)
+        assertEquals(1, state.pickIndex)
+    }
+
+    @Test
+    fun takingTheCastleStartsTheFinalBattleAtOnce() {
+        val base = initial(3L)
+        val gate = RpgWorld.neighbours(base.roads, RpgWorld.CASTLE).first()
+        val start = base.withHero("a", ::champion).copy(positions = base.positions + ("a" to gate))
+        val state = move(start, "a", RpgWorld.CASTLE)
+        assertEquals("complete", state.phase)
+        assertEquals(1, state.pickIndex)
+        val final = assertNotNull(state.finalBattle)
+        assertEquals("a", final.castleHolder)
+        assertEquals("a", state.winner)
+        assertEquals(state.heroes.getValue("a").maxHp, final.startHp["a"], "taking the castle heals")
+    }
+
+    @Test
+    fun gamesFromBeforeTheWorldMapStillLoadButTakeNoTurns() {
+        val hero = RpgJson.json.encodeToString(Progression.newHero())
+        val old = """{"phase":"hunt","pickIndex":0,"draftOrder":["a","b"],"squares":[{"id":0,"tier":1,"monsterId":"ooze","claimedBy":null}],
+            "heroes":{"a":$hero,"b":$hero},"lastEncounter":null,"finalBattle":null,"winner":null,"winReason":null}"""
+        assertTrue(decode(old).places.isEmpty())
+        assertEquals(listOf("placeOutOfRange"), errors(decode(old), """{"placeId":0}""", "a"))
     }
 }

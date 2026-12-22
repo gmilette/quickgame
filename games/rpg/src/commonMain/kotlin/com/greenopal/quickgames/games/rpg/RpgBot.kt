@@ -5,13 +5,14 @@ import com.greenopal.quickgames.core.engine.SeededRng
 
 /**
  * A computer opponent for practice games. It reads only the public state (Mini RPG has no hidden
- * information) and plays greedily, judging every choice by simulating fights with the game's own
- * combat rules:
+ * information) and judges every choice by simulating fights with the game's own combat rules:
  *
  * - Boons and loot: keep whichever option makes the hero strongest, measured against the tier 2-4
  *   monsters and, weighted most, the rival hero it will meet in the final battle.
- * - Hunting: take the open square with the best expected reward (XP plus the tier of the dropped
- *   item, scaled by the chance of winning and by how much HP the hero would have left).
+ * - Moving: look a few roads ahead for the route with the best expected reward (XP plus the tier
+ *   of the dropped item), counting HP lost on the way and rests to get it back.
+ * - The castle: worth heading for once the hero is likely to beat both its guardian and then the
+ *   rival, and worth a gamble when turns are running out or the rival is about to take it.
  *
  * The simulations use their own fixed seeds, never the game's, so the bot can't see the future.
  */
@@ -42,11 +43,89 @@ class RpgBot {
             hero = Progression.resolveLoot(hero, lootDecision, SeededRng(seed))
         }
 
-        val lastPick = state.draftOrder.drop(state.pickIndex + 1).none { it == uid }
-        val square = state.squares
-            .filter { it.claimedBy == null }
-            .maxBy { huntValue(hero, uid, it, lastPick, seed) }
-        return HuntTurn(square.id, boonChoices, lootDecision)
+        return HuntTurn(Route(state, uid, hero, seed).best(), boonChoices, lootDecision)
+    }
+
+    /** The odds of a fight: the chance of winning, and the share of HP left after a win. */
+    private class Odds(val win: Double, val hpLeft: Double)
+
+    /** Plans one move for [hero] by searching the next few steps along the roads. */
+    private inner class Route(val state: RpgState, val uid: String, val hero: Hero, val seed: Long) {
+        private val oddsCache = HashMap<Pair<String, Int>, Odds>()
+        private val turnsLeft = state.turnsLeft(uid)
+        private val start = state.positions.getValue(uid)
+        private val castleGuard = state.places[RpgWorld.CASTLE].guard()
+        private val toCastle = RpgWorld.distances(state.roads, RpgWorld.CASTLE)
+
+        /** The chance of beating the rival in the final battle, right after taking the castle. */
+        private val finalOdds: Double = run {
+            val rivalId = state.heroes.keys.first { it != uid }
+            val rival = state.heroes.getValue(rivalId)
+            var wins = 0
+            repeat(HUNT_SIMS) { sim ->
+                val me = Combatant.ofHero(uid, hero.copy(hp = hero.maxHp), holdsCastle = true)
+                val other = Combatant.ofHero(rivalId, rival)
+                if (Combat.fight(me, other, SeededRng(seed * 17 + sim), finalBattle = true).winner == uid) wins += 1
+            }
+            wins.toDouble() / HUNT_SIMS
+        }
+
+        /** How sure the bot wants to be of taking the castle and then winning before it tries. */
+        private val nerve: Double = run {
+            val rivalId = state.heroes.keys.first { it != uid }
+            val rival = state.heroes.getValue(rivalId)
+            val rivalClose = toCastle.getValue(state.positions.getValue(rivalId)) == 1
+            val rivalReady = rivalClose && castleGuard != null && odds(rival, castleGuard, rival.hp).win >= 0.5
+            if (rivalReady || turnsLeft <= toCastle.getValue(start) + 1) LOW_NERVE else HIGH_NERVE
+        }
+
+        fun best(): Int = state.movesFor(uid).maxBy { step(it, hero.hp, hero.xp, emptySet(), SEARCH_DEPTH) }
+
+        /** What moving to [to] is worth, with [hp] and [xp] so far and [cleared] beaten on the way. */
+        private fun step(to: Int, hp: Int, xp: Int, cleared: Set<Int>, depth: Int): Double {
+            val guard = state.places[to].guard()?.takeIf { to !in cleared }
+                ?: return NEXT_STEP * onward(to, hero.maxHp, xp, cleared, depth)
+            val odds = odds(hero, guard, hp)
+            if (to == RpgWorld.CASTLE) {
+                val chance = odds.win * finalOdds
+                return if (chance >= nerve) CASTLE_VALUE * chance else 0.0
+            }
+            val newXp = xp + guard.xp
+            // A level-up heals fully before the next fight.
+            val levelsUp = RpgContent.xpThresholds.any { it in (xp + 1)..newXp }
+            val hpAfter = if (levelsUp) hero.maxHp else (odds.hpLeft * hero.maxHp).toInt().coerceAtLeast(1)
+            val reward = guard.xp + ITEM_VALUE_PER_TIER * guard.tier
+            return odds.win * (reward + NEXT_STEP * onward(to, hpAfter, newXp, cleared + to, depth))
+        }
+
+        private fun onward(from: Int, hp: Int, xp: Int, cleared: Set<Int>, depth: Int): Double {
+            val stepsTaken = SEARCH_DEPTH - depth + 1
+            if (depth == 1 || stepsTaken >= turnsLeft) {
+                // Out of turns the hero goes into the final battle with whatever HP is left.
+                return if (stepsTaken >= turnsLeft) LAST_HP_VALUE * hp / hero.maxHp else 0.0
+            }
+            return RpgWorld.neighbours(state.roads, from).maxOf { step(it, hp, xp, cleared, depth - 1) }
+        }
+
+        /** Rounded to eighths of max HP, so the search only simulates each fight a few times. */
+        private fun odds(fighter: Hero, monster: MonsterDef, hp: Int): Odds {
+            val eighths = (hp * 8 + fighter.maxHp / 2) / fighter.maxHp
+            val key = (if (fighter === hero) monster.id else "rival:${monster.id}") to eighths
+            return oddsCache.getOrPut(key) {
+                val rounded = (fighter.maxHp * eighths / 8).coerceAtLeast(1)
+                var wins = 0
+                var hpLeft = 0.0
+                repeat(HUNT_SIMS) { sim ->
+                    val me = Combatant.ofHero(uid, fighter.copy(hp = rounded))
+                    val outcome = Combat.fight(me, Combatant.ofMonster(monster), SeededRng(seed * 131 + sim), false)
+                    if (outcome.winner == uid) {
+                        wins += 1
+                        hpLeft += me.hp.coerceAtLeast(0).toDouble() / me.maxHp
+                    }
+                }
+                Odds(wins.toDouble() / HUNT_SIMS, if (wins == 0) 0.0 else hpLeft / wins)
+            }
+        }
     }
 
     /** How strong [hero] is at full HP: a weighted score of simulated fights, higher is better. */
@@ -93,32 +172,15 @@ class RpgBot {
         return total / POWER_SIMS
     }
 
-    /** The expected reward for hunting [square] now. */
-    private fun huntValue(hero: Hero, uid: String, square: Square, lastPick: Boolean, seed: Long): Double {
-        val monster = RpgContent.monstersById.getValue(square.monsterId)
-        val levelsUp = hero.level < RpgContent.MAX_LEVEL &&
-            hero.xp + monster.xp >= RpgContent.xpThresholds[hero.level - 1]
-        var wins = 0
-        var hpLeft = 0.0
-        repeat(HUNT_SIMS) { sim ->
-            val me = Combatant.ofHero(uid, hero)
-            val outcome = Combat.fight(me, Combatant.ofMonster(monster), SeededRng(seed * 131 + sim), false)
-            if (outcome.winner == uid) {
-                wins += 1
-                // A level-up heals fully before the next fight (or the final battle).
-                hpLeft += if (levelsUp) 1.0 else me.hp.coerceAtLeast(0).toDouble() / me.maxHp
-            }
-        }
-        if (wins == 0) return 0.0
-        val winChance = wins.toDouble() / HUNT_SIMS
-        val healthAfter = hpLeft / wins
-        // On the last pick the hero goes straight into the final battle with whatever HP is left.
-        val healthWeight = if (lastPick) 0.8 else 0.4
-        val reward = monster.xp + ITEM_VALUE_PER_TIER * monster.tier
-        return winChance * reward * (1.0 - healthWeight + healthWeight * healthAfter)
-    }
-
     private companion object {
+        const val SEARCH_DEPTH = 5
+
+        /** Rewards further along a route count a little less: the rival may get there first. */
+        const val NEXT_STEP = 0.85
+        const val CASTLE_VALUE = 200.0
+        const val LAST_HP_VALUE = 40.0
+        const val HIGH_NERVE = 0.4
+        const val LOW_NERVE = 0.2
         const val POWER_SIMS = 12
         const val HUNT_SIMS = 24
         const val RIVAL_WEIGHT = 3.0

@@ -36,9 +36,15 @@ data class MonsterDef(
 )
 
 object RpgContent {
-    const val GRID_SIZE = 5
-    const val SQUARE_COUNT = GRID_SIZE * GRID_SIZE
-    const val TOTAL_PICKS = 20
+    /** Turns before the final battle starts by itself, for both heroes together. */
+    const val TOTAL_PICKS = 24
+    const val CASTLE_TIER = 4
+
+    /** Who may hold the castle. An Ogre Lord there is too much for most heroes to beat in time. */
+    val castleGuardians = listOf("wyrm", "lich")
+
+    /** Extra defence in the final battle for the hero who took the castle. */
+    const val CASTLE_DEFENSE = 2
     const val MAX_LEVEL = 9
     const val TURN_DEADLINE_HOURS = 24
 
@@ -59,8 +65,6 @@ object RpgContent {
     const val CHARM = "CHARM"
 
     val draftPattern = listOf(0, 1, 1, 0)
-    val pairTiers = listOf(1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4)
-    const val CENTER_TIER = 4
 
     val xpThresholds = listOf(8, 18, 30, 44, 60, 78, 98, 120)
     val critDenominators = listOf(16, 10, 7)

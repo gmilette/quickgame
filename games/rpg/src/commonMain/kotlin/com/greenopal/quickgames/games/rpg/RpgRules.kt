@@ -56,14 +56,14 @@ class Combatant(
     var actedFirst = false
 
     companion object {
-        fun ofHero(uid: String, hero: Hero): Combatant {
+        fun ofHero(uid: String, hero: Hero, holdsCastle: Boolean = false): Combatant {
             val stats = Stats.effective(hero)
             return Combatant(
                 id = uid,
                 hp = hero.hp,
                 maxHp = hero.maxHp,
                 attack = stats.attack,
-                defense = stats.defense,
+                defense = stats.defense + if (holdsCastle) RpgContent.CASTLE_DEFENSE else 0,
                 agility = stats.agility,
                 critDenominator = stats.critDenominator,
                 critDamagePercent = stats.critDamagePercent,
@@ -269,33 +269,21 @@ object Progression {
         }
     }
 
+    /**
+     * Settles whatever a hero still has to decide when the final battle starts: the first boon
+     * offered, and loot is worn if it is a better tier than what they have, otherwise sold.
+     */
     fun autoResolve(hero: Hero, rng: SeededRng): Hero {
         var result = hero
         while (result.pendingOffers.isNotEmpty() || result.pendingLoot != null) {
             if (result.pendingOffers.isNotEmpty()) {
                 result = applyBoons(result, result.pendingOffers.map { it.first() })
             }
-            if (result.pendingLoot != null) {
-                result = resolveLoot(result, "CONVERT", rng)
+            result.pendingLoot?.let { loot ->
+                val worn = result.itemIn(RpgContent.itemsById.getValue(loot.archetype).slot)
+                result = resolveLoot(result, if (worn == null || loot.tier > worn.tier) "EQUIP" else "CONVERT", rng)
             }
         }
         return result
-    }
-}
-
-object MapGen {
-    fun generateSquares(seed: Long): List<Square> {
-        val rng = SeededRng(seed)
-        val tiers = rng.shuffle(RpgContent.pairTiers)
-        val tierBySquare = IntArray(RpgContent.SQUARE_COUNT)
-        for (pair in tiers.indices) {
-            tierBySquare[pair] = tiers[pair]
-            tierBySquare[RpgContent.SQUARE_COUNT - 1 - pair] = tiers[pair]
-        }
-        tierBySquare[RpgContent.SQUARE_COUNT / 2] = RpgContent.CENTER_TIER
-        return tierBySquare.mapIndexed { id, tier ->
-            val roster = RpgContent.rosterByTier.getValue(tier)
-            Square(id, tier, roster[rng.nextInt(roster.size)].id, null)
-        }
     }
 }

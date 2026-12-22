@@ -413,12 +413,22 @@ async function main() {
   await expectDenied("players cannot read the secret dice seed", getDoc(doc(a.db, `games/${rpg.id}/secret`, "seed")));
   let rpgPicks = 0;
   let samePlayerTwice = false;
+  const rpgVisits = {};
   while (rpg.status === "active" && rpgPicks < 25) {
     const rpgState = JSON.parse(rpg.stateJson);
     const uid = rpg.activePlayerId;
     const hero = rpgState.heroes[uid];
-    const weakest = rpgState.squares.filter((s) => s.claimedBy === null).sort((x, y) => x.tier - y.tier)[0];
-    const payload = { squareId: weakest.id, boonChoices: hero.pendingOffers.map((offer) => offer[0]) };
+    const here = rpgState.positions[uid];
+    const nextDoor = rpgState.roads.filter((r) => r.a === here || r.b === here).map((r) => (r.a === here ? r.b : r.a));
+    // Fight the weakest monster next door. Safe ground counts as tier 2, and more each time it is walked over.
+    const effort = (id) => {
+      const place = rpgState.places[id];
+      const guarded = place.monsterId !== null && place.clearedBy === null;
+      return guarded ? place.tier : 2 + (rpgVisits[`${uid}:${id}`] ?? 0);
+    };
+    const target = nextDoor.sort((x, y) => effort(x) - effort(y))[0];
+    rpgVisits[`${uid}:${target}`] = (rpgVisits[`${uid}:${target}`] ?? 0) + 1;
+    const payload = { placeId: target, boonChoices: hero.pendingOffers.map((offer) => offer[0]) };
     if (hero.pendingLoot) payload.lootDecision = "EQUIP";
     const round = rpg.round;
     await submitPayload(clients[uids.indexOf(uid)], rpg.id, round, uid, payload);
@@ -431,11 +441,12 @@ async function main() {
     rpgPicks += 1;
   }
   const rpgFinal = JSON.parse(rpg.stateJson);
-  check(rpgPicks === 20, `rpg hunt took 20 picks (got ${rpgPicks})`);
-  check(samePlayerTwice, "snake order gives a player two picks in a row");
-  check(rpg.status === "complete" && rpgFinal.finalBattle !== null, "final battle resolved after the last pick");
+  const rpgHolder = rpgFinal.finalBattle?.castleHolder ?? null;
+  check(rpgPicks === 24 || rpgHolder !== null, `rpg ran for 24 turns or until the castle fell (got ${rpgPicks})`);
+  check(samePlayerTwice, "snake order gives a player two turns in a row");
+  check(rpg.status === "complete" && rpgFinal.finalBattle !== null, "final battle resolved at the end of the hunt");
   check(rpg.winner === rpgFinal.winner && rpg.playerUids.includes(rpg.winner), "rpg winner recorded on the game");
-  check(Object.values(rpgFinal.heroes).every((hero) => hero.level >= 3), "both heroes levelled up during the hunt");
+  check(Object.values(rpgFinal.heroes).every((hero) => hero.level >= 2), "both heroes levelled up during the hunt");
 
   console.log("== squad: fog of war through per-player views");
   const known8 = new Set([...known7, rpg.id]);

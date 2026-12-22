@@ -156,11 +156,17 @@ fun PixelGrid.toImageBitmap(colour: (Char) -> Color?): ImageBitmap {
     val side = size
     val image = ImageBitmap(side, side)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(side.toFloat(), side.toFloat())) {
-        for (y in 0 until side) for (x in 0 until side) {
-            val c = this@toImageBitmap[x, y]
-            if (c == PixelGrid.EMPTY) continue
-            val color = colour(c) ?: continue
-            drawRect(color, Offset(x.toFloat(), y.toFloat()), Size(1f, 1f))
+        for (y in 0 until side) {
+            var x = 0
+            while (x < side) {
+                // Runs of one letter are drawn together, which matters for pictures as big as a map.
+                val c = this@toImageBitmap[x, y]
+                val start = x
+                while (x < side && this@toImageBitmap[x, y] == c) x++
+                if (c == PixelGrid.EMPTY) continue
+                val color = colour(c) ?: continue
+                drawRect(color, Offset(start.toFloat(), y.toFloat()), Size((x - start).toFloat(), 1f))
+            }
         }
     }
     return image
