@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,16 +69,18 @@ private const val LOOK_MILLIS = 300
 /** How big a map pixel is on screen, and the shape of the window onto the map. */
 private val MAP_PIXEL = 1.5.dp
 private const val WINDOW_ASPECT = 0.8f
+private const val SMALL_WINDOW_ASPECT = 1f
 private val OVERVIEW_SIZE = 84.dp
 private val SEA = Color(0xFF1B3A66)
 
 /**
- * A window onto the world, which is bigger than the screen. Drag to look around; the view follows
- * the player's hero when they move, and the overview in the corner shows the whole island and
- * jumps to wherever it is tapped.
+ * A window onto [map]. A small one fits in it whole. The others are bigger than the screen: drag to
+ * look around; the view follows the player's hero when they move, and the overview in the corner
+ * shows the whole island and jumps to wherever it is tapped.
  */
 @Composable
 internal fun WorldMap(
+    map: RpgMap,
     state: RpgState,
     myUid: String,
     positions: Map<String, Int>,
@@ -85,18 +89,20 @@ internal fun WorldMap(
     onTap: (Int) -> Unit,
     modifier: Modifier
 ) {
-    val image by produceState(WorldImages.cached(state.roads), state.roads) { value = WorldImages.load(state.roads) }
+    val image by produceState(WorldImages.cached(map, state.roads), map, state.roads) {
+        value = WorldImages.load(map, state.roads)
+    }
     BoxWithConstraints(
-        modifier.aspectRatio(WINDOW_ASPECT).clipToBounds().background(SEA).border(2.dp, PixelPalette.surface)
+        modifier.aspectRatio(if (map.size == MapSize.SMALL) SMALL_WINDOW_ASPECT else WINDOW_ASPECT).clipToBounds().background(SEA).border(2.dp, PixelPalette.surface)
     ) {
-        // Wide screens show the whole width of the world instead of leaving a gap.
-        val unit = maxOf(MAP_PIXEL, maxWidth / RpgWorld.SIZE)
+        // Drawn bigger if it would otherwise leave a gap: on a wide screen, or if the map is small.
+        val unit = maxOf(MAP_PIXEL, maxOf(maxWidth, maxHeight) / map.size.side)
         val unitPx = with(LocalDensity.current) { unit.toPx() }
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
 
         /** The camera position (the window's top left corner) nearest to [wanted] that stays on the map. */
         fun onMap(wanted: Offset): Offset {
-            val side = unitPx * RpgWorld.SIZE
+            val side = unitPx * map.size.side
             return Offset(
                 wanted.x.coerceIn(0f, (side - window.width).coerceAtLeast(0f)),
                 wanted.y.coerceIn(0f, (side - window.height).coerceAtLeast(0f))
@@ -106,7 +112,7 @@ internal fun WorldMap(
         fun lookingAt(x: Float, y: Float): Offset =
             onMap(Offset(x * unitPx - window.width / 2, y * unitPx - window.height / 2))
 
-        val home = RpgWorld.sites[positions[myUid] ?: RpgWorld.CASTLE]
+        val home = map.sites[positions[myUid] ?: map.castle]
         val camera = remember(unitPx, window) {
             Animatable(lookingAt(home.x.toFloat(), home.y.toFloat()), Offset.VectorConverter)
         }
@@ -123,24 +129,35 @@ internal fun WorldMap(
             }
         ) {
             WorldContent(
-                state, myUid, positions, moves, selected, image, unit, onTap,
+                map, state, myUid, positions, moves, selected, image, unit, onTap,
                 Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                     .offset { IntOffset(-camera.value.x.roundToInt(), -camera.value.y.roundToInt()) }
-                    .size(unit * RpgWorld.SIZE)
+                    .size(unit * map.size.side)
             )
         }
-        Overview(
-            positions, myUid, image,
-            view = { Rect(camera.value / unitPx, window / unitPx) },
-            onLook = { x, y -> scope.launch { camera.animateTo(lookingAt(x, y), tween(LOOK_MILLIS)) } },
-            Modifier.align(Alignment.TopEnd).padding(6.dp)
+        Text(
+            map.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = PixelPalette.text,
+            modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                .background(PixelPalette.background.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp)
         )
+        val drawn = unit * map.size.side
+        if (drawn > maxWidth + 1.dp || drawn > maxHeight + 1.dp) {
+            Overview(
+                map, positions, myUid, image,
+                view = { Rect(camera.value / unitPx, window / unitPx) },
+                onLook = { x, y -> scope.launch { camera.animateTo(lookingAt(x, y), tween(LOOK_MILLIS)) } },
+                Modifier.align(Alignment.TopEnd).padding(6.dp)
+            )
+        }
     }
 }
 
 /** The whole island in the corner: both heroes, the castle, and a frame round what the window shows. */
 @Composable
 private fun Overview(
+    map: RpgMap,
     positions: Map<String, Int>,
     myUid: String,
     image: ImageBitmap?,
@@ -150,19 +167,19 @@ private fun Overview(
 ) {
     Box(
         modifier.size(OVERVIEW_SIZE).background(SEA).border(1.dp, PixelPalette.text)
-            .pointerInput(Unit) {
-                detectTapGestures { onLook(it.x / size.width * RpgWorld.SIZE, it.y / size.height * RpgWorld.SIZE) }
+            .pointerInput(map) {
+                detectTapGestures { onLook(it.x / size.width * map.size.side, it.y / size.height * map.size.side) }
             }
     ) {
         image?.let { PixelImage(it, Modifier.fillMaxSize()) }
         Canvas(Modifier.fillMaxSize()) {
-            val scale = size.width / RpgWorld.SIZE
+            val scale = size.width / map.size.side
             fun dot(place: Int, color: Color, radius: Float) {
-                val at = Offset(RpgWorld.sites[place].x * scale, RpgWorld.sites[place].y * scale)
+                val at = Offset(map.sites[place].x * scale, map.sites[place].y * scale)
                 drawCircle(PixelPalette.background, radius + 1.dp.toPx(), at)
                 drawCircle(color, radius, at)
             }
-            dot(RpgWorld.CASTLE, PixelPalette.text, 2.5.dp.toPx())
+            dot(map.castle, PixelPalette.text, 2.5.dp.toPx())
             for ((uid, place) in positions.entries.sortedBy { it.key == myUid }) {
                 dot(place, if (uid == myUid) PixelPalette.primary else PixelPalette.danger, 3.5.dp.toPx())
             }
@@ -183,6 +200,7 @@ private fun Overview(
  */
 @Composable
 private fun WorldContent(
+    map: RpgMap,
     state: RpgState,
     myUid: String,
     positions: Map<String, Int>,
@@ -195,11 +213,11 @@ private fun WorldContent(
 ) {
     Box(modifier) {
         image?.let { PixelImage(it, Modifier.fillMaxSize()) }
-        state.positions[myUid]?.let { OpenRoads(it, moves, state.roads) }
+        state.positions[myUid]?.let { OpenRoads(map, it, moves, state.roads) }
 
-        for (place in state.places.sortedBy { RpgWorld.sites[it.id].y }) {
-            val site = RpgWorld.sites[place.id]
-            val castle = place.id == RpgWorld.CASTLE
+        for (place in state.places.sortedBy { map.sites[it.id].y }) {
+            val site = map.sites[place.id]
+            val castle = place.isCastle
             val tapSize = if (castle) CASTLE_TAP_SIZE else TAP_SIZE
             Box(
                 Modifier.centredAt(site.x.toFloat(), site.y.toFloat(), tapSize, unit)
@@ -249,7 +267,7 @@ private fun WorldContent(
         // Yours is drawn last, so it is never hidden.
         for (uid in positions.keys.sortedBy { it == myUid }) {
             key(uid) {
-                val site = RpgWorld.sites[positions.getValue(uid)]
+                val site = map.sites[positions.getValue(uid)]
                 val mine = uid == myUid
                 val aside = if (!shared) 0 else if (mine) -8 else 8
                 val x by animateFloatAsState((site.x + aside).toFloat(), tween(WALK_MILLIS))
@@ -269,14 +287,17 @@ private fun Modifier.centredAt(x: Float, y: Float, size: Int, unit: Dp): Modifie
 
 /** Dots of light running from [from] along the road to each of [moves], and a ring where it ends. */
 @Composable
-private fun OpenRoads(from: Int, moves: List<Int>, roads: List<Road>) {
+private fun OpenRoads(map: RpgMap, from: Int, moves: List<Int>, roads: List<Road>) {
     if (moves.isEmpty()) return
-    val paths = remember(from, moves) { moves.map { to -> RpgWorldArt.roadPoints(from, to, roads) } }
+    val paths = remember(map, from, moves) {
+        val art = RpgWorldArt.of(map)
+        moves.map { to -> art.roadPoints(from, to, roads) }
+    }
     val flow by rememberInfiniteTransition().animateFloat(
         0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing))
     )
     Canvas(Modifier.fillMaxSize()) {
-        val unit = size.width / RpgWorld.SIZE
+        val unit = size.width / map.size.side
         for (path in paths) {
             var i = (flow * DOT_SPACING).toInt()
             while (i < path.size) {
@@ -286,8 +307,8 @@ private fun OpenRoads(from: Int, moves: List<Int>, roads: List<Road>) {
             }
         }
         for (to in moves) {
-            val site = RpgWorld.sites[to]
-            val halfWidth = if (to == RpgWorld.CASTLE) 23f else 14f
+            val site = map.sites[to]
+            val halfWidth = if (to == map.castle) 23f else 14f
             drawOval(
                 PixelPalette.secondary,
                 Offset((site.x - halfWidth) * unit, (site.y + 0f) * unit),

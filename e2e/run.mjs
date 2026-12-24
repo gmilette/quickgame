@@ -407,11 +407,13 @@ async function main() {
 
   console.log("== mini rpg: a full game through the server");
   const known7 = new Set([...known6, noticeGame.id]);
-  let rpg = await startGame(a, uidA, b, uidB, "miniRpg", known7);
+  let rpg = await startGame(a, uidA, b, uidB, "miniRpg", known7, "medium");
   check(rpg.gameType === "miniRpg", "rpg game created");
   check(rpg.seed === undefined, "dice seed is not in the public game doc");
   await expectDenied("players cannot read the secret dice seed", getDoc(doc(a.db, `games/${rpg.id}/secret`, "seed")));
-  const RPG_TURNS = 32; // RpgContent.TOTAL_PICKS
+  const rpgStart = JSON.parse(rpg.stateJson);
+  check(["sands", "lakelands", "crown"].includes(rpgStart.mapId), `rpg picked a medium map (got ${rpgStart.mapId})`);
+  const RPG_TURNS = rpgStart.draftOrder.length;
   let rpgPicks = 0;
   let samePlayerTwice = false;
   const rpgVisits = {};

@@ -51,7 +51,7 @@ data class EffectiveStats(
 )
 
 /**
- * What a game has put at [RpgWorld.sites]`[id]`. A home village has no monster ([tier] 0).
+ * What a game has put at [RpgMap.sites]`[id]`. A home village has no monster ([tier] 0).
  * [clearedBy] is whoever beat the monster; from then on anyone can rest there.
  */
 @Serializable
@@ -61,10 +61,18 @@ data class Place(
     val monsterId: String?,
     val clearedBy: String?,
     /** Damage the castle's guardian still carries from failed attacks. Other monsters heal at once. */
-    val wounds: Int = 0
+    val wounds: Int = 0,
+    val isCastle: Boolean = false,
+    /** What the castle's guardian has over the same monster in a lair. */
+    val extraHp: Int = 0,
+    val extraAttack: Int = 0
 ) {
+    /** The monster this place started with, with the stats it fights with here. */
+    fun monster(): MonsterDef? = monsterId?.let { RpgContent.monstersById.getValue(it) }
+        ?.let { it.copy(maxHp = it.maxHp + extraHp, attack = it.attack + extraAttack) }
+
     /** The monster still standing here, if any. */
-    fun guard(): MonsterDef? = if (clearedBy == null) monsterId?.let { RpgContent.monsterAt(id, it) } else null
+    fun guard(): MonsterDef? = if (clearedBy == null) monster() else null
 
     /** That monster ready to fight, with any [wounds]. */
     fun guardCombatant(): Combatant? = guard()?.let { Combatant.ofMonster(it, it.maxHp - wounds) }
@@ -128,15 +136,22 @@ data class RpgState(
     val winner: String?,
     val winReason: String?,
     /** Every hunt fight so far, oldest first, so the fight at any cleared place can be replayed. */
-    val encounters: List<Encounter> = emptyList()
+    val encounters: List<Encounter> = emptyList(),
+    /** Which of [RpgMaps] the game is played on. */
+    val mapId: String = ""
 ) {
+    /** The map, or null for a game from before there were several. */
+    val map: RpgMap? get() = RpgMaps.byId[mapId]
+
+    val castle: Place get() = places.first { it.isCastle }
+
     fun activePlayer(): String? = draftOrder.getOrNull(pickIndex)
 
     /** The last fight fought at [placeId], if there has been one. */
     fun encounterAt(placeId: Int): Encounter? = encounters.lastOrNull { it.placeId == placeId }
 
     /** The places [uid] can move to: one road away from where they stand. */
-    fun movesFor(uid: String): List<Int> = positions[uid]?.let { RpgWorld.neighbours(roads, it) }.orEmpty()
+    fun movesFor(uid: String): List<Int> = positions[uid]?.let { roads.neighbours(it) }.orEmpty()
 
     /** How many turns [uid] has left, counting the current one. */
     fun turnsLeft(uid: String): Int = draftOrder.drop(pickIndex).count { it == uid }

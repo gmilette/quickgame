@@ -41,7 +41,7 @@ class RpgMonsterArtTest {
         val scale = 4
         val cell = ART_SIZE * scale + 16
         val monsters = RpgContent.monsters
-        val columns = 3
+        val columns = 6
         val rows = (monsters.size + columns - 1) / columns
         val sheet = BufferedImage(columns * cell, rows * cell, BufferedImage.TYPE_INT_ARGB)
         val tierColours = listOf(0xFF7BE87B, 0xFF6BC8F8, 0xFFF8D878, 0xFFF87858)
@@ -71,27 +71,30 @@ class RpgMonsterArtTest {
     }
 
     @Test
-    fun theWorldHasAColourForEveryLetterAndNoRoadThroughAnotherPlace() {
-        for (seed in 1L..20L) {
-            val roads = RpgWorld.generateRoads(SeededRng(seed))
-            val grid = RpgWorldArt.grid(roads)
-            assertTrue(PixelGrid.EMPTY !in grid.cells, "seed $seed has holes in the map")
+    fun everyMapHasAColourForEveryLetterAndNoRoadThroughAnotherPlace() {
+        for (map in RpgMaps.all) for (seed in 1L..5L) {
+            val art = RpgWorldArt.of(map)
+            val roads = map.generateRoads(SeededRng(seed))
+            val grid = art.grid(roads)
+            assertTrue(PixelGrid.EMPTY !in grid.cells, "${map.id} seed $seed has holes in the map")
             assertEquals(emptySet(), grid.letters() - RpgWorldArt.palette.keys)
-            for (road in roads) for ((x, y) in RpgWorldArt.roadPoints(road)) {
-                for ((id, site) in RpgWorld.sites.withIndex()) {
+            for (road in roads) for ((x, y) in art.roadPoints(road)) {
+                for ((id, site) in map.sites.withIndex()) {
                     if (id == road.a || id == road.b) continue
                     val away = hypot((site.x - x).toDouble(), (site.y - y).toDouble())
-                    assertTrue(away > MARKER_SIZE / 2.0, "road ${road.a}-${road.b} runs into ${site.name}")
+                    assertTrue(away > MARKER_SIZE / 2.0, "${map.id}: road ${road.a}-${road.b} runs into ${site.name}")
                 }
             }
         }
     }
 
-    /** Writes build/rpg-world.png: a new game's map with its monsters, villages and both heroes. */
+    /** Writes build/rpg-world-<map>.png for each map: a new game with its monsters and both heroes. */
     @Test
-    fun writeWorldPreview() {
-        val scale = 4
-        val side = RpgWorld.SIZE * scale
+    fun writeWorldPreviews() = RpgMaps.all.forEach { writeWorldPreview(it) }
+
+    private fun writeWorldPreview(map: RpgMap) {
+        val scale = 3
+        val side = map.size.side * scale
         val sheet = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
         val tierColours = listOf(0xFF7BE87B, 0xFF6BC8F8, 0xFFF8D878, 0xFFF87858)
         fun paint(grid: PixelGrid, palette: Map<Char, Long>, ox: Int, oy: Int, across: Int) {
@@ -103,11 +106,11 @@ class RpgMonsterArtTest {
             }
         }
         val rng = SeededRng(7L)
-        val places = RpgWorld.generatePlaces(rng)
-        paint(RpgWorldArt.grid(RpgWorld.generateRoads(rng)), RpgWorldArt.palette, 0, 0, side)
+        val places = map.generatePlaces(rng)
+        paint(RpgWorldArt.of(map).grid(map.generateRoads(rng)), RpgWorldArt.palette, 0, 0, side)
         val marker = MARKER_SIZE * scale
         for (place in places) {
-            val site = RpgWorld.sites[place.id]
+            val site = map.sites[place.id]
             val ox = site.x * scale - marker / 2
             val oy = (site.y - MARKER_LIFT) * scale - marker / 2
             val guard = place.guard()
@@ -117,18 +120,18 @@ class RpgMonsterArtTest {
                 paint(hero, RpgHeroArt.palette(mine, null, null), ox, oy, marker)
                 continue
             }
-            if (place.id != RpgWorld.CASTLE) {
+            if (!place.isCastle) {
                 val art = RpgMonsterArt.byId.getValue(guard.id)
                 paint(art.grid(), art.palette, ox, oy, marker)
             }
             repeat(place.tier) { p ->
-                for (y in 0 until 16) for (x in 0 until 16) {
-                    val edge = x < 3 || y < 3 || x > 12 || y > 12
-                    sheet.setRGB(ox + p * 18 + x, oy + y, if (edge) 0xFF0F0F1B.toInt() else tierColours[place.tier - 1].toInt())
+                for (y in 0 until 12) for (x in 0 until 12) {
+                    val edge = x < 2 || y < 2 || x > 9 || y > 9
+                    sheet.setRGB(ox + p * 14 + x, oy + y, if (edge) 0xFF0F0F1B.toInt() else tierColours[place.tier - 1].toInt())
                 }
             }
         }
-        ImageIO.write(sheet, "png", File("build/rpg-world.png"))
+        ImageIO.write(sheet, "png", File("build/rpg-world-${map.id}.png"))
     }
 
     private val loadouts = listOf(

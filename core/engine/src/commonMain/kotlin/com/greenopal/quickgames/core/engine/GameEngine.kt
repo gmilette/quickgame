@@ -30,8 +30,14 @@ interface GameDefinition {
     val turnDeadlineHours: Int
     fun configJson(variant: String): String
 
-    /** How a variant is named in the lobby, for games with more than one. */
+    /** The variant chosen on the setup screen until the player picks another. */
+    val defaultVariant: String get() = configVariants.first()
+
+    /** How a variant is described on the setup screen, for games with more than one. */
     fun variantLabel(variant: String): String = variant
+
+    /** How a variant is named beside the game's own name, where there is less room. */
+    fun variantName(variant: String): String = variantLabel(variant)
 
     /** The heading for the variant choice on the setup screen, for games with more than one. */
     val variantTitle: String get() = "Mode"

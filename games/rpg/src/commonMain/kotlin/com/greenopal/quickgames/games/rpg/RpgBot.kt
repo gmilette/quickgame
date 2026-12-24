@@ -8,8 +8,8 @@ import kotlin.math.pow
  * A computer opponent for practice games. It reads only the public state (Mini RPG has no hidden
  * information) and judges every choice by simulating fights with the game's own combat rules:
  *
- * - Boons and loot: keep whichever option makes the hero strongest, measured against the tier 2-4
- *   monsters and, weighted most, the rival hero it will meet in the final battle.
+ * - Boons and loot: keep whichever option makes the hero strongest, measured against the game's
+ *   tier 2-4 monsters and, weighted most, the rival hero it will meet in the final battle.
  * - Moving: look a few roads ahead for the route with the best expected reward (XP plus the tier
  *   of the dropped item), counting HP lost on the way and rests to get it back.
  * - The castle: worth heading for once the hero is likely to beat both its guardian and then the
@@ -23,9 +23,10 @@ class RpgBot {
         var hero = state.heroes.getValue(uid)
         val rival = state.heroes.entries.firstOrNull { it.key != uid }?.value
         val seed = state.pickIndex * 7919L + 17L
+        val foes = state.places.filter { it.tier >= 2 && !it.isCastle }.mapNotNull { it.monster() }.distinctBy { it.id }
 
         val boonChoices = hero.pendingOffers.map { offer ->
-            val best = offer.maxBy { boon -> power(Progression.applyBoons(hero, listOf(boon)), uid, rival, seed) }
+            val best = offer.maxBy { boon -> power(Progression.applyBoons(hero, listOf(boon)), uid, rival, foes, seed) }
             hero = Progression.applyBoons(hero, listOf(best))
             best
         }
@@ -37,7 +38,7 @@ class RpgBot {
             val slot = RpgContent.itemsById.getValue(loot.archetype).slot
             val equipped = hero.withItem(slot, loot).copy(pendingLoot = null)
             val kept = hero.copy(pendingLoot = null)
-            if (power(equipped, uid, rival, seed) > power(kept, uid, rival, seed) + EQUIP_MARGIN) "EQUIP" else "CONVERT"
+            if (power(equipped, uid, rival, foes, seed) > power(kept, uid, rival, foes, seed) + EQUIP_MARGIN) "EQUIP" else "CONVERT"
         }
         if (lootDecision != null) {
             // Only the gear matters for the hunt below; XP from converting is granted after it.
@@ -55,7 +56,7 @@ class RpgBot {
         private val oddsCache = HashMap<Triple<Boolean, Int, Int>, Odds>()
         private val turnsLeft = state.turnsLeft(uid)
         private val start = state.positions.getValue(uid)
-        private val toCastle = RpgWorld.distances(state.roads, RpgWorld.CASTLE)
+        private val toCastle = state.roads.distancesFrom(state.castle.id)
 
         /** The chance of beating the rival in the final battle, right after taking the castle. */
         private val finalOdds: Double = run {
@@ -75,7 +76,7 @@ class RpgBot {
             val rivalId = state.heroes.keys.first { it != uid }
             val rival = state.heroes.getValue(rivalId)
             val rivalClose = toCastle.getValue(state.positions.getValue(rivalId)) == 1
-            val rivalReady = rivalClose && odds(rival, state.places[RpgWorld.CASTLE], rival.hp).win >= 0.5
+            val rivalReady = rivalClose && odds(rival, state.castle, rival.hp).win >= 0.5
             if (rivalReady || turnsLeft <= toCastle.getValue(start) + 1) LOW_NERVE else HIGH_NERVE
         }
 
@@ -86,7 +87,7 @@ class RpgBot {
             val guard = state.places[to].guard()?.takeIf { to !in cleared }
                 ?: return NEXT_STEP * onward(to, hero.maxHp, xp, cleared, depth)
             val odds = odds(hero, state.places[to], hp)
-            if (to == RpgWorld.CASTLE) {
+            if (state.places[to].isCastle) {
                 val stepsBefore = SEARCH_DEPTH - depth
                 val chance = finalOdds * if (turnsLeft - stepsBefore >= 2) siegeOdds(hp) else odds.win
                 return if (chance >= nerve) CASTLE_VALUE * chance else 0.0
@@ -105,7 +106,7 @@ class RpgBot {
                 // Out of turns the hero goes into the final battle with whatever HP is left.
                 return if (stepsTaken >= turnsLeft) LAST_HP_VALUE * hp / hero.maxHp else castlePull(from, turnsLeft - stepsTaken)
             }
-            return RpgWorld.neighbours(state.roads, from).maxOf { step(it, hp, xp, cleared, depth - 1) }
+            return state.roads.neighbours(from).maxOf { step(it, hp, xp, cleared, depth - 1) }
         }
 
         /** Draws a hero who is ready for the castle towards it from beyond the end of the search. */
@@ -123,7 +124,7 @@ class RpgBot {
          * wounded by the first. The second counts for less, as the rival may get in between.
          */
         private fun siegeOdds(hp: Int): Double = siegeCache.getOrPut(hp) {
-            val castle = state.places[RpgWorld.CASTLE]
+            val castle = state.castle
             val guardian = checkNotNull(castle.guard())
             var total = 0.0
             repeat(HUNT_SIMS) { sim ->
@@ -162,11 +163,11 @@ class RpgBot {
     }
 
     /** How strong [hero] is at full HP: a weighted score of simulated fights, higher is better. */
-    private fun power(hero: Hero, uid: String, rival: Hero?, seed: Long): Double {
+    private fun power(hero: Hero, uid: String, rival: Hero?, foes: List<MonsterDef>, seed: Long): Double {
         val rested = hero.copy(hp = hero.maxHp)
         var total = 0.0
         var weight = 0.0
-        for (monster in REFERENCE_MONSTERS) {
+        for (monster in foes) {
             total += fightScore(rested, uid, seed) { Combatant.ofMonster(monster) }
             weight += 1.0
         }
@@ -221,7 +222,6 @@ class RpgBot {
         const val EQUIP_MARGIN = 0.005
         const val ITEM_VALUE_PER_TIER = 4
         const val RIVAL_ID = "rival"
-        val REFERENCE_MONSTERS = RpgContent.monsters.filter { it.tier >= 2 }
     }
 }
 

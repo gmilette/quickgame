@@ -366,5 +366,5 @@ internal object RpgMonsterArt {
             put(15, 2, 'm')
             put(20, 2, 'm')
         }
-    )
+    ) + moreMonsterArt
 }

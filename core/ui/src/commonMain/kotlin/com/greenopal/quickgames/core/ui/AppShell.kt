@@ -293,7 +293,7 @@ private fun gameName(registry: GameRegistry, gameType: GameType): String =
 private fun gameName(registry: GameRegistry, gameType: GameType, variant: String): String {
     val definition = registry.all[gameType] ?: return gameType.id
     return if (definition.configVariants.size > 1) {
-        "${definition.displayName}: ${definition.variantLabel(variant)}"
+        "${definition.displayName}: ${definition.variantName(variant)}"
     } else {
         definition.displayName
     }
@@ -522,7 +522,7 @@ private fun ConfigureGameScreen(
     onPractice: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var selected by remember(definition) { mutableStateOf(definition.configVariants.first()) }
+    var selected by remember(definition) { mutableStateOf(definition.defaultVariant) }
     val hasBot = remember(definition) { definition.bot() != null }
     Column(Modifier.fillMaxSize()) {
         BackBar(definition.displayName.uppercase(), onBack, backLabel = "< BACK")

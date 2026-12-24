@@ -51,7 +51,7 @@ object RpgUi : GameUi {
         "Fight your way to the castle in the middle of the map before your rival does.",
         "Each turn, follow a glowing road to the next place. Tap it to go there. Beat the monster to move in, " +
             "or lose and be driven back with half your HP. Safe places restore all your HP.",
-        "Drag the map to look around, or tap the small map in the corner to jump. Tap any monster to scout it.",
+        "Drag a big map to look around, or tap the small map in its corner to jump. Tap any monster to scout it.",
         "Herbs heal you by themselves when your HP runs low.",
         "The castle's guardian keeps its wounds when it wins, so your rival can finish what you started. " +
             "Beating it heals you, gives you +${RpgContent.CASTLE_DEFENSE} Defense and starts the final battle.",
@@ -68,7 +68,8 @@ object RpgUi : GameUi {
         val me = state.heroes[myUid] ?: return
         val opponent = state.heroes.getValue(opponentUid)
         val myTurn = game.isMyTurn(myUid)
-        if (state.places.size != RpgWorld.sites.size) {
+        val map = state.map
+        if (map == null || state.places.size != map.sites.size) {
             Text(
                 "This game was started on an older map, so it can't be continued. Resign and start a new one.",
                 style = MaterialTheme.typography.bodyLarge,
@@ -166,7 +167,7 @@ object RpgUi : GameUi {
                 }
                 Box(Modifier.fillMaxWidth()) {
                     WorldMap(
-                        state, myUid, shownPositions, moves, selected,
+                        map, state, myUid, shownPositions, moves, selected,
                         onTap = { id ->
                             // Taps on the blank parts of a pop-up reach the map under it: ignore them.
                             val covered = playing != null || choosing || place != null || finalBattle != null
@@ -208,6 +209,7 @@ object RpgUi : GameUi {
                             }
                             val winChance = remember(preview, place) { winChance(preview, place) }
                             AttackPopup(
+                                name = map.sites[place.id].name,
                                 place = place,
                                 monster = monster,
                                 winChance = winChance,
@@ -223,7 +225,7 @@ object RpgUi : GameUi {
                             ) { travel(place.id) }
                         } else {
                             RestPopup(
-                                name = RpgWorld.sites[place.id].name,
+                                name = map.sites[place.id].name,
                                 hasFight = state.encounterAt(place.id) != null,
                                 submitted = submitted,
                                 modifier = Modifier.matchParentSize(),
@@ -359,6 +361,7 @@ object RpgUi : GameUi {
      */
     @Composable
     private fun AttackPopup(
+        name: String,
         place: Place,
         monster: MonsterDef,
         winChance: Int,
@@ -375,7 +378,7 @@ object RpgUi : GameUi {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
-            Text(RpgWorld.sites[place.id].name, style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary)
+            Text(name, style = MaterialTheme.typography.titleLarge, color = PixelPalette.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(96.dp).background(PixelPalette.surface).border(2.dp, tierColor(monster.tier))) {
                     PixelImage(MonsterImages[monster.id], Modifier.fillMaxSize().padding(4.dp))
@@ -384,7 +387,7 @@ object RpgUi : GameUi {
                 MonsterStats(monster, place.wounds, winChance, Modifier.weight(1f))
             }
             Text(
-                blockedReason ?: if (place.id == RpgWorld.CASTLE) {
+                blockedReason ?: if (place.isCastle) {
                     "Win and you are healed, and the final battle starts with +${RpgContent.CASTLE_DEFENSE} Def for you. " +
                         "Lose and you are driven back with half your HP, but its wounds stay, for your rival too."
                 } else {
@@ -522,7 +525,8 @@ object RpgUi : GameUi {
         modifier: Modifier,
         onClose: () -> Unit
     ) {
-        val monster = RpgContent.monsterAt(encounter.placeId, encounter.monsterId)
+        val place = state.places[encounter.placeId]
+        val monster = place.monster() ?: RpgContent.monstersById.getValue(encounter.monsterId)
         val heroName = names[encounter.uid] ?: "Opponent"
         val hero = state.heroes.getValue(encounter.uid)
         val lines = encounter.turns.map { turn ->
@@ -540,7 +544,7 @@ object RpgUi : GameUi {
             leftActs = { it.actor != MONSTER_ACTOR },
             turns = encounter.turns,
             lines = lines,
-            result = encounterSummary(encounter, heroName),
+            result = encounterSummary(encounter, heroName, place.isCastle),
             won = encounter.won,
             modifier = modifier,
             onClose = onClose
@@ -798,13 +802,13 @@ object RpgUi : GameUi {
         }
     }
 
-    private fun encounterSummary(encounter: Encounter, heroName: String): String {
+    private fun encounterSummary(encounter: Encounter, heroName: String, atCastle: Boolean): String {
         if (!encounter.won) {
             return "$heroName ${if (heroName == "You") "were" else "was"} defeated and driven back with half HP." +
-                if (encounter.placeId == RpgWorld.CASTLE) " The guardian's wounds remain." else ""
+                if (atCastle) " The guardian's wounds remain." else ""
         }
         return buildString {
-            append(if (encounter.placeId == RpgWorld.CASTLE) "The castle is taken!" else "Victory!")
+            append(if (atCastle) "The castle is taken!" else "Victory!")
             append(" +${encounter.xpGained} XP.")
             encounter.dropItem?.let { item ->
                 append(" Found ${RpgContent.itemLabel(item)}")

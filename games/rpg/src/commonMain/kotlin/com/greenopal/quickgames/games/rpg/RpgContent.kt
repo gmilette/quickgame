@@ -42,19 +42,13 @@ data class MonsterDef(
 }
 
 object RpgContent {
-    /** Turns before the final battle starts by itself, for both heroes together. */
-    const val TOTAL_PICKS = 32
     const val CASTLE_TIER = 4
 
-    /** Who may hold the castle. An Ogre Lord there is too much for most heroes to beat in time. */
-    val castleGuardians = listOf("wyrm", "lich")
+    /** How many of a tier's monsters turn up in one game. */
+    const val KINDS_PER_TIER = 4
 
-    /**
-     * What the castle's guardian has over the same monster in a lair. A first attack often fails,
-     * but its wounds last, so attacking early risks softening it up for the rival.
-     */
-    const val GUARDIAN_HP = 40
-    const val GUARDIAN_ATTACK = 4
+    /** Who may hold the castle. An Ogre Lord there is too much for most heroes to beat in time. */
+    val castleGuardians = listOf("wyrm", "lich", "hydra", "demon", "frost-giant")
 
     /** Extra defence in the final battle for the hero who took the castle. */
     const val CASTLE_DEFENSE = 2
@@ -114,29 +108,36 @@ object RpgContent {
         MonsterDef("ooze", "Ooze", 1, 8, 8, 4, 1, 2),
         MonsterDef("cave-bat", "Cave Bat", 1, 8, 6, 4, 0, 6),
         MonsterDef("sewer-rat", "Sewer Rat", 1, 8, 9, 5, 1, 3),
+        MonsterDef("cave-spider", "Cave Spider", 1, 8, 7, 5, 0, 5),
+        MonsterDef("goblin", "Goblin", 1, 8, 8, 5, 1, 4),
+        MonsterDef("sporeling", "Sporeling", 1, 8, 10, 4, 0, 1),
         MonsterDef("bonewalker", "Bonewalker", 2, 14, 16, 7, 3, 4),
         MonsterDef("dire-wolf", "Dire Wolf", 2, 14, 14, 8, 2, 5, quirk = "alwaysFirst"),
         MonsterDef("imp", "Imp", 2, 14, 13, 7, 2, 7),
+        MonsterDef("scorpion", "Scorpion", 2, 14, 13, 7, 3, 4, quirk = "pierce"),
+        MonsterDef("lizardfolk", "Lizardfolk", 2, 14, 16, 7, 3, 5),
+        MonsterDef("will-o-wisp", "Will-o'-Wisp", 2, 14, 12, 8, 1, 9),
         MonsterDef("stone-golem", "Stone Golem", 3, 22, 30, 9, 7, 3, quirk = "halveSmallHits"),
         MonsterDef("wraith", "Wraith", 3, 22, 24, 11, 4, 8),
         MonsterDef("black-knight", "Black Knight", 3, 22, 28, 10, 6, 5),
+        MonsterDef("minotaur", "Minotaur", 3, 22, 30, 11, 4, 5),
+        MonsterDef("treant", "Treant", 3, 22, 32, 9, 5, 2, quirk = "thorns", quirkAmount = 1),
+        MonsterDef("gargoyle", "Gargoyle", 3, 22, 25, 10, 6, 7),
         MonsterDef("wyrm", "Wyrm", 4, 34, 44, 13, 7, 7, quirk = "breath", quirkAmount = 8, quirkEvery = 3),
         MonsterDef("lich", "Lich", 4, 34, 36, 15, 6, 9),
-        MonsterDef("ogre-lord", "Ogre Lord", 4, 34, 50, 14, 8, 4)
+        MonsterDef("ogre-lord", "Ogre Lord", 4, 34, 50, 14, 8, 4),
+        MonsterDef("hydra", "Hydra", 4, 34, 37, 13, 6, 6, quirk = "thorns", quirkAmount = 2),
+        MonsterDef("demon", "Demon", 4, 34, 40, 14, 7, 8, quirk = "breath", quirkAmount = 9, quirkEvery = 4),
+        MonsterDef("frost-giant", "Frost Giant", 4, 34, 48, 14, 6, 3)
     )
     val monstersById: Map<String, MonsterDef> = monsters.associateBy { it.id }
     val rosterByTier: Map<Int, List<MonsterDef>> = monsters.groupBy { it.tier }
 
-    /** The stats [monsterId] fights with at [placeId]: the castle makes its guardian tougher. */
-    fun monsterAt(placeId: Int, monsterId: String): MonsterDef {
-        val monster = monstersById.getValue(monsterId)
-        if (placeId != RpgWorld.CASTLE) return monster
-        return monster.copy(maxHp = monster.maxHp + GUARDIAN_HP, attack = monster.attack + GUARDIAN_ATTACK)
-    }
-
     fun quirkDescription(monster: MonsterDef): String? = when (monster.quirk) {
         "alwaysFirst" -> "Always strikes first"
         "halveSmallHits" -> "Halves weak hits"
+        "pierce" -> "Its attacks ignore your Defense"
+        "thorns" -> "Hurts you for ${monster.quirkAmount} whenever you hit it"
         "breath" -> "Breathes fire for ${monster.quirkAmount} every ${monster.quirkEvery} turns"
         else -> null
     }

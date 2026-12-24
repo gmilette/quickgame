@@ -87,7 +87,7 @@ class Combatant(
             agility = monster.agility,
             critDenominator = RpgContent.critDenominators[0],
             critDamagePercent = 100,
-            thorns = 0,
+            thorns = if (monster.quirk == "thorns") monster.quirkAmount else 0,
             berserk = 0,
             ambush = 0,
             herbs = 0,
@@ -156,7 +156,7 @@ object Combat {
             var dealt = if (critical) {
                 (attack / 2 + roll) * attacker.critDamagePercent / 100
             } else {
-                attack / 2 - target.defense / 4 + roll
+                attack / 2 - (if (attacker.quirk == "pierce") 0 else target.defense / 4) + roll
             }
             dealt = dealt.coerceAtLeast(RpgContent.MIN_DAMAGE)
             if (!critical && target.quirk == "halveSmallHits" && dealt < 4) {

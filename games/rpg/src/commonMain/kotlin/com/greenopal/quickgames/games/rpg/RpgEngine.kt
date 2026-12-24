@@ -35,6 +35,7 @@ object RpgEngine : GameEngine {
         val state = decode(stateJson)
         val turn = decodeTurn(submissionJson)
             ?: return EngineValidation.Invalid(listOf("malformedSubmission"))
+        if (state.places.size != state.map?.sites?.size) return EngineValidation.Invalid(listOf("olderMap"))
         val errors = buildList {
             if (state.phase != "hunt") {
                 add("gameComplete")
@@ -92,8 +93,8 @@ object RpgEngine : GameEngine {
         }
         next = next.copy(pickIndex = state.pickIndex + 1)
 
-        val castleHolder = next.places[RpgWorld.CASTLE].clearedBy
-        if (castleHolder != null || next.pickIndex >= RpgContent.TOTAL_PICKS) {
+        val castleHolder = next.castle.clearedBy
+        if (castleHolder != null || next.pickIndex >= next.draftOrder.size) {
             next = runFinalBattle(next, castleHolder, rng)
         }
         return EngineResult(
@@ -177,7 +178,7 @@ object RpgEngine : GameEngine {
 
         val placeAfter = when {
             won -> place.copy(clearedBy = playerId)
-            place.id == RpgWorld.CASTLE -> place.copy(wounds = monster.woundsAfter(foe.hp))
+            place.isCastle -> place.copy(wounds = monster.woundsAfter(foe.hp))
             else -> place
         }
         return state.copy(
@@ -229,11 +230,20 @@ object RpgEngine : GameEngine {
 object RpgDefinition : GameDefinition {
     override val gameType = GameType.MINI_RPG
     override val displayName = "Mini RPG"
-    override val configVariants = listOf("standard")
+    override val configVariants = MapSize.entries.map { it.id }
+    override val defaultVariant = MapSize.LARGE.id
+    override val variantTitle = "Map size"
     override val engineVersion = 2
     override val turnDeadlineHours = RpgContent.TURN_DEADLINE_HOURS
 
     override fun configJson(variant: String): String = """{"variant":"$variant"}"""
+
+    override fun variantLabel(variant: String): String {
+        val size = MapSize.byId(variant) ?: return variant
+        return "${size.label} (${size.monsters} monsters, ${size.turns / 2} turns each)"
+    }
+
+    override fun variantName(variant: String): String = MapSize.byId(variant)?.label ?: variant
 
     override fun engine(): GameEngine = RpgEngine
 
@@ -241,22 +251,26 @@ object RpgDefinition : GameDefinition {
 
     override fun initialStateJson(configJson: String, players: List<PlayerRef>, seed: Long): String {
         val ordered = players.sortedBy { it.playerIndex }.map { it.uid }
-        val draftOrder = List(RpgContent.TOTAL_PICKS) { pick ->
+        val size = MapSize.entries.firstOrNull { "\"${it.id}\"" in configJson } ?: MapSize.LARGE
+        val draftOrder = List(size.turns) { pick ->
             ordered[RpgContent.draftPattern[pick % RpgContent.draftPattern.size]]
         }
         val rng = SeededRng(seed)
+        val maps = RpgMaps.ofSize(size)
+        val map = maps[rng.nextInt(maps.size)]
         val state = RpgState(
             phase = "hunt",
             pickIndex = 0,
             draftOrder = draftOrder,
-            places = RpgWorld.generatePlaces(rng),
-            roads = RpgWorld.generateRoads(rng),
-            positions = ordered.zip(RpgWorld.homes).toMap(),
+            places = map.generatePlaces(rng),
+            roads = map.generateRoads(rng),
+            positions = ordered.zip(map.homes).toMap(),
             heroes = ordered.associateWith { Progression.newHero() },
             lastEncounter = null,
             finalBattle = null,
             winner = null,
-            winReason = null
+            winReason = null,
+            mapId = map.id
         )
         return RpgJson.json.encodeToString(state)
     }
