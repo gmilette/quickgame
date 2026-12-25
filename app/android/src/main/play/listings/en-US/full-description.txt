@@ -2,10 +2,10 @@ QuickGames is a collection of small two-player games you play against other peop
 
 THE GAMES
 
-• Squad: a squad-tactics battle with fog of war. Plan moves, facing and shots for your soldiers, set up ambushes with opportunity fire, and only see what your soldiers can see. Play a Skirmish points race or a Raid on an enemy base.
+• Squad: a squad-tactics battle with fog of war. Plan moves and shots for your soldiers, set up ambushes with opportunity fire, and only see what your soldiers can see. Play a Skirmish points race or a Raid on an enemy base.
 • Homestead: settle a small island of hex tiles, gather resources, trade and build roads and towns. A short game in the style of classic settling board games.
 • Spice Road: explore a desert, open trade routes and send caravans to build monuments. Each game runs for a fixed 12 or 24 hours.
-• Mini RPG: hunt monsters on a shared map for ten rounds to grow stronger, then face your rival in a final battle.
+• Mini RPG: cross a world map from monster to monster, choosing your road and growing stronger, and race your rival to the castle at its centre for the final battle.
 • Tic-Tac-Toe and Rock Paper Scissors: the classics, for a quick game.
 
 HOW IT WORKS

@@ -11,7 +11,7 @@ A 2-player competitive idle game for the quickgames platform (`gameType: "spiceR
 | Map | Tiles start face-down and are revealed to both players as the grid is explored. Each side is shuffled separately |
 | Currency | Separate spices. No pooled currency and no money |
 | Prices | Fixed for the whole game. A spice's price never drops |
-| Exchange | Allowed at the home market, by value, so dearer spices buy more |
+| Exchange | None for now. Players can only spend the spices their caravans bring home |
 | Premium spices | Two, one on each player's side |
 | Travel time | Farther tiles take longer round trips |
 | Blocking | Caravans cannot cross the opponent's tiles, so a claim can lengthen or cut the other player's routes |
@@ -50,30 +50,35 @@ Rarer spices sit farther from the homes. "Distance" below means grid steps (no d
 
 This replaces Spice Road's "price = distance × tier" formula. The idea survives in the layout: the valuable spices are the distant ones. Prices that depend on distance to the nearest source can't be kept without price drops.
 
-## 4. Caravans and travel time
+## 4. Caravans and movement
 
-- A player starts with **1 caravan** that carries **3 units** per trip.
-- Each caravan is assigned to one owned tile. A tile takes only one caravan.
-- **A round trip takes as many hours as the length of the route from the player's home to the tile.** A tile 1 step away delivers every hour; a Royal tile 3 steps away delivers every 3 hours.
-- **Blocking:** the route is the shortest path that does not cross a tile the opponent owns. It may cross unowned tiles, the player's own tiles and the Oasis. If the opponent claims a tile on the route, the caravan must go around and the trip gets longer. The new length applies from the caravan's next departure. If no path is left, the tile delivers nothing until one opens (see Q7).
-- A caravan delivers its load at the end of the hour in which it gets home. A load that would arrive after the final hour is lost, and one that arrives at the end of the final hour only counts for the tie-break.
-- Reassigning a caravan is free but takes effect when it is next at home.
+Caravans are pieces on the map (changed in December 2026; they used to be route timers).
 
-Value per hour for one starting caravan, before upgrades:
+- A player starts with **1 caravan** that carries **3 units** per load. Caravans start at home.
+- **Movement points:** on its owner's turn each caravan may move up to **2 squares**, plus 1 per Faster Camels level. A step goes to a side neighbour (no diagonals). Points left over are lost.
+- **Blocking:** a caravan may enter unowned tiles, its owner's tiles and the Oasis, but never a tile the opponent owns. A claim can make a route longer or cut it off (see Q7).
+- **Filling up:** a caravan that is empty and **ends a hand move** on one of its owner's source tiles fills up with that tile's spice. Passing over a tile does not fill. Only one of a player's caravans can carry from a given tile at a time, so two caravans can't work the same tile.
+- **Unloading:** a caravan that steps onto its home unloads into the stock straight away.
+- **Auto-run:** the tile a caravan last filled at becomes its route. Every turn it isn't moved by hand, it runs that route on its own: home when loaded, back out when empty, filling up when it reaches the route tile. It can unload and head back out in the same turn.
+- **By hand:** the player taps a caravan, then a square it can reach. A hand move replaces the auto-run for that turn, and ending it on another of the player's tiles changes the route. "Stay put" keeps a caravan where it is for the turn.
+- Caravans move before the turn's action, so spice brought home can be spent the same turn.
+- A load still on the map when the game ends is lost.
 
-| Route | Load value | Trip | Per hour |
+With 2 movement points, a tile *d* steps away delivers once every *d* turns, the same pace as the old timers. Value per turn for one starting caravan, before upgrades:
+
+| Route | Load value | Run | Per turn |
 |---|---|---|---|
-| Essential, 1 step | 3 | 1 h | 3 |
-| Essential, 2 steps | 3 | 2 h | 1.5 |
-| Valuable, 3 steps | 12 | 3 h | 4 |
-| Precious, 4 steps | 24 | 4 h | 6 |
-| Royal, 3 steps | 30 | 3 h | 10 |
+| Essential, 1 step | 3 | 1 turn | 3 |
+| Essential, 2 steps | 3 | 2 turns | 1.5 |
+| Valuable, 3 steps | 12 | 3 turns | 4 |
+| Precious, 4 steps | 24 | 4 turns | 6 |
+| Royal, 3 steps | 30 | 3 turns | 10 |
 
 ## 5. An hour
 
 Order within an hour follows the snake: A-B, B-A, A-B, … (see Q1).
 
-On their turn a player does **one** action. They may also reassign caravans and use the exchange for free.
+On their turn a player moves their caravans (§4) and does **one** action.
 
 | Action | Cost (spice value) | Effect |
 |---|---|---|
@@ -82,16 +87,16 @@ On their turn a player does **one** action. They may also reassign caravans and 
 | **Claim your Royal tile** | Tribute of 6 | As Explore, but for a Royal tile (see §3) |
 | **Hire a caravan** | 6, then 12, then 18 | +1 caravan |
 | **Bigger loads** | 6, then 12, then 18 | Every caravan carries +1 unit per trip |
-| **Faster camels** | 8, then 16 | Every round trip is 1 hour shorter, to a minimum of 1 hour |
+| **Faster camels** | 8, then 16 | Every caravan moves 1 more square per turn |
 | **Build a monument** | See §6 | +1 monument |
 
 Each upgrade level has a name:
 
-| Level | Caravans | Loads (units per trip) | Camels (trip time) |
+| Level | Caravans | Loads (units per trip) | Camels (squares per turn) |
 |---|---|---|---|
-| Start | Lone Trader (1) | Woven Saddlebags (3) | Pack Camels (full time) |
-| 1 | Bedouin Drovers (2) | Goat-Hair Panniers (4) | Mehari Riders (−1 hour) |
-| 2 | Nabataean Traders (3) | Brass-Bound Chests (5) | Simoom Racers (−2 hours) |
+| Start | Lone Trader (1) | Woven Saddlebags (3) | Pack Camels (2) |
+| 1 | Bedouin Drovers (2) | Goat-Hair Panniers (4) | Mehari Riders (3) |
+| 2 | Nabataean Traders (3) | Brass-Bound Chests (5) | Simoom Racers (4) |
 | 3 | Sultan's Convoy (4) | Great Hawdaj (6) | — |
 
 Mehari are a swift riding breed of camel, the simoom is a hot desert wind, the Nabataeans were the incense traders of Petra, and a hawdaj is a camel litter.
@@ -104,11 +109,7 @@ The three upgrades are Spice Road's caravan levers. Hiring helps players with ma
 
 A cost is a value, such as 12. The player chooses which units to pay with, and their prices must add up to at least the cost. No change is given.
 
-### The exchange
-
-At any point in their turn a player may swap spices at their home market. They give up spices worth at least **twice** the value of what they take. One Saffron (10) buys one Valuable spice (4) with 2 left over and wasted, or five Essential units. A player may only take a spice that is face-up somewhere on the map.
-
-The exchange lets a player fill a gap in a monument's variety requirement, at half the efficiency of producing the spice themselves.
+There is no exchange for now (it was cut in December 2026). The only way to get a spice is to own a tile that produces it and send a caravan there, so a monument's variety requirement has to be met by working several kinds of tile.
 
 ## 6. Monuments
 
@@ -141,7 +142,7 @@ The rules, board and costs are the same in every variant; only the final hour ch
 
 ### What the bot simulation shows
 
-The engine is in `games/spiceroad`, and `SpiceSimulation` (a JVM test) writes its reports to `games/spiceroad/build/`. The bots are simple rule-followers and do not use the exchange, so treat these as rough.
+The engine is in `games/spiceroad`, and `SpiceSimulation` (a JVM test) writes its reports to `games/spiceroad/build/`. The bots are simple rule-followers, so treat these as rough. **These numbers are from before caravans moved on the map and the exchange was cut; rerun the simulation.**
 
 | Measure | 12 hours | 24 hours |
 |---|---|---|
@@ -158,17 +159,16 @@ The first numbers in this document (loads of 2, monuments at 8, 12, 16, …) gav
 
 ```kotlin
 data class SpiceTurn(
-    val exchanges: List<Exchange>,    // applied first
     val action: SpiceAction,          // Explore(tileId) | HireCaravan | BiggerLoads | FasterCamels | BuildMonument
     val payment: Map<Spice, Int>,     // empty for Explore, except the Royal tribute
-    val assignments: List<TileId?>    // one entry per caravan; applies when that caravan is next at home
+    val moves: List<CaravanMove>      // hand moves, applied before the action; other caravans auto-run
 )
 ```
 
 - **Game length:** two `configVariants` (`hours12`, `hours24`); the config JSON carries the final hour.
 - **Randomness:** only the initial layout, from the match seed. Nothing is rolled during play.
 - **Hidden tiles:** the full layout is in the server state. `publicStateJson` must strip face-down tiles. They are hidden from both players equally, the same way the dice seed is hidden. This needs checking against how clients currently read state.
-- **Alternating turns:** `activePlayer` returns the snake order. Caravan movement and deliveries are applied inside `apply` on the second submission of each hour.
+- **Alternating turns:** `activePlayer` returns the snake order. Each player's caravans move during their own submission.
 
 ## 9. Open questions
 
@@ -179,4 +179,3 @@ data class SpiceTurn(
 - **Q4. Named recipes.** The variety rule is a simple form of "specific sets". The heavier form is a fixed recipe per monument (for example the Hammam needs 2 Valuable + 1 Precious).
 - **Q5. Lost loads.** A caravan still on the road when the final hour ends delivers nothing. Check whether that reads as a fair deadline or as a punishment.
 - **Q7. How hard can blocking bite?** Claims must touch a player's own network, so walling someone in takes several explores deep in their territory. Check in the simulation that blocking is a useful nuisance (one or two extra hours on a route) and that fully cutting off a tile is rare. If it is too strong, cap the detour at +2 hours.
-- **Q6. Exchange rate.** 2:1 by value is a guess. At 1:1 the variety rule stops mattering; at 3:1 nobody would use the exchange.

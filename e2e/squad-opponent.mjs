@@ -65,14 +65,11 @@ async function main() {
     }
     if (game.activePlayerId !== uid || game.round === lastRound) return;
     lastRound = game.round;
-    const view = JSON.parse((await getDoc(doc(db, `games/${gameId}/views`, uid))).data().stateJson);
-    const soldier = view.units.find((u) => u.owner === uid && u.health > 0);
-    const orders = soldier ? [{ unit: soldier.id, type: "FACE", dir: (soldier.facing + 2) % 8 }] : [];
     await setDoc(doc(db, `games/${gameId}/submissions`, `${game.round}-${uid}`), {
-      payloadJson: JSON.stringify({ orders }),
+      payloadJson: JSON.stringify({ orders: [] }),
       submittedAt: serverTimestamp(),
     });
-    log(`round ${game.round}: turned ${soldier?.name ?? "nobody"}`);
+    log(`round ${game.round}: ended the turn`);
   });
 }
 

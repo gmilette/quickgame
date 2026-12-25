@@ -72,6 +72,24 @@ class HomesteadEngineTest {
 
     // ---- Setup ----
 
+    // ---- Speed ----
+
+    @Test
+    fun speedSetsHowManyRollsEachTurnGets() {
+        assertEquals(listOf("1x (normal)", "2x (fast)", "5x (super)"), HomesteadDefinition.configVariants.map { HomesteadDefinition.variantLabel(it) })
+        assertEquals(Speed.NORMAL, HomesteadDefinition.configVariants.first(), "1x is the default")
+        for ((variant, rolls) in listOf(Speed.NORMAL to 1, Speed.FAST to 2, Speed.SUPER to 5)) {
+            val start = decode(HomesteadDefinition.initialStateJson(HomesteadDefinition.configJson(variant), players, 1L))
+            assertEquals(rolls, start.rollsPerTurn)
+            val state = afterSetup().copy(rollsPerTurn = rolls)
+            val next = Rules.apply(state, Action(ActionType.END_TURN), "a", SeededRng(3L))
+            assertEquals("b", next.active)
+            assertEquals(rolls, next.events.count { it.kind == EventKind.ROLL }, variant)
+        }
+        val old = HomesteadJson.json.encodeToString(afterSetup()).replace(",\"rollsPerTurn\":1", "")
+        assertEquals(1, decode(old).rollsPerTurn, "games saved before speeds existed roll once")
+    }
+
     @Test
     fun setupRunsFirstSecondSecondFirstAndSecondSettlementPays() {
         var state = newGame(7L)

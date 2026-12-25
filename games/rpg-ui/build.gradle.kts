@@ -22,6 +22,9 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
         }
+        androidUnitTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }
 

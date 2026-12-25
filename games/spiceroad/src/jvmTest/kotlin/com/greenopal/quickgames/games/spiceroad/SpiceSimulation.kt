@@ -45,7 +45,7 @@ class SpiceSimulation {
             ?.let { SpiceTurn(SpiceContent.MONUMENT, payment = it) }
         if (monument != null) repeat(3) { options += monument }
         options += SpiceTurn(SpiceContent.WAIT)
-        return SpiceBot.withAssignments(state, uid, options[rng.nextInt(options.size)])
+        return options[rng.nextInt(options.size)].copy(moves = SpiceBot.caravanMoves(state, uid))
     }
 
     private class Line(val monuments: Int, val stock: Int, val actions: List<String>)
@@ -103,7 +103,7 @@ class SpiceSimulation {
                         .format(
                             hour, uid, turn.action, spice ?: "", SpiceRules.value(turn.payment),
                             t.stockValue(), t.caravans.size, t.loadLevel, t.camelLevel, t.monuments,
-                            t.caravans.map { c -> c.next?.let { "${state.tiles[it].spice}/${SpiceRules.tripHours(state, uid, it)}h" } }
+                            t.caravans.map { c -> c.route?.let { "${state.tiles[it].spice}/${SpiceRules.runTurns(state, uid, it)}t" } }
                         )
                 )
             }

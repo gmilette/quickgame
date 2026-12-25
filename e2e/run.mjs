@@ -407,18 +407,31 @@ async function main() {
 
   console.log("== mini rpg: a full game through the server");
   const known7 = new Set([...known6, noticeGame.id]);
-  let rpg = await startGame(a, uidA, b, uidB, "miniRpg", known7);
+  let rpg = await startGame(a, uidA, b, uidB, "miniRpg", known7, "medium");
   check(rpg.gameType === "miniRpg", "rpg game created");
   check(rpg.seed === undefined, "dice seed is not in the public game doc");
   await expectDenied("players cannot read the secret dice seed", getDoc(doc(a.db, `games/${rpg.id}/secret`, "seed")));
+  const rpgStart = JSON.parse(rpg.stateJson);
+  check(["sands", "lakelands", "crown"].includes(rpgStart.mapId), `rpg picked a medium map (got ${rpgStart.mapId})`);
+  const RPG_TURNS = rpgStart.draftOrder.length;
   let rpgPicks = 0;
   let samePlayerTwice = false;
-  while (rpg.status === "active" && rpgPicks < 25) {
+  const rpgVisits = {};
+  while (rpg.status === "active" && rpgPicks <= RPG_TURNS) {
     const rpgState = JSON.parse(rpg.stateJson);
     const uid = rpg.activePlayerId;
     const hero = rpgState.heroes[uid];
-    const weakest = rpgState.squares.filter((s) => s.claimedBy === null).sort((x, y) => x.tier - y.tier)[0];
-    const payload = { squareId: weakest.id, boonChoices: hero.pendingOffers.map((offer) => offer[0]) };
+    const here = rpgState.positions[uid];
+    const nextDoor = rpgState.roads.filter((r) => r.a === here || r.b === here).map((r) => (r.a === here ? r.b : r.a));
+    // Fight the weakest monster next door. Safe ground counts as tier 2, and more each time it is walked over.
+    const effort = (id) => {
+      const place = rpgState.places[id];
+      const guarded = place.monsterId !== null && place.clearedBy === null;
+      return guarded ? place.tier : 2 + (rpgVisits[`${uid}:${id}`] ?? 0);
+    };
+    const target = nextDoor.sort((x, y) => effort(x) - effort(y))[0];
+    rpgVisits[`${uid}:${target}`] = (rpgVisits[`${uid}:${target}`] ?? 0) + 1;
+    const payload = { placeId: target, boonChoices: hero.pendingOffers.map((offer) => offer[0]) };
     if (hero.pendingLoot) payload.lootDecision = "EQUIP";
     const round = rpg.round;
     await submitPayload(clients[uids.indexOf(uid)], rpg.id, round, uid, payload);
@@ -431,11 +444,12 @@ async function main() {
     rpgPicks += 1;
   }
   const rpgFinal = JSON.parse(rpg.stateJson);
-  check(rpgPicks === 20, `rpg hunt took 20 picks (got ${rpgPicks})`);
-  check(samePlayerTwice, "snake order gives a player two picks in a row");
-  check(rpg.status === "complete" && rpgFinal.finalBattle !== null, "final battle resolved after the last pick");
+  const rpgHolder = rpgFinal.finalBattle?.castleHolder ?? null;
+  check(rpgPicks === RPG_TURNS || rpgHolder !== null, `rpg ran for ${RPG_TURNS} turns or until the castle fell (got ${rpgPicks})`);
+  check(samePlayerTwice, "snake order gives a player two turns in a row");
+  check(rpg.status === "complete" && rpgFinal.finalBattle !== null, "final battle resolved at the end of the hunt");
   check(rpg.winner === rpgFinal.winner && rpg.playerUids.includes(rpg.winner), "rpg winner recorded on the game");
-  check(Object.values(rpgFinal.heroes).every((hero) => hero.level >= 3), "both heroes levelled up during the hunt");
+  check(Object.values(rpgFinal.heroes).every((hero) => hero.level >= 2), "both heroes levelled up during the hunt");
 
   console.log("== squad: fog of war through per-player views");
   const known8 = new Set([...known7, rpg.id]);
@@ -455,8 +469,10 @@ async function main() {
   const moverClient = clients[uids.indexOf(squadMover)];
   const moverView = JSON.parse((await viewDoc(moverClient, squadMover)).stateJson);
   const moverUnit = moverView.units.find((u) => u.owner === squadMover);
+  // Every squad starts on the top or bottom edge with an open square in front: step towards the middle.
+  const stepY = moverUnit.y >= 5 ? -1 : 1;
   await submitPayload(moverClient, squad.id, squad.round, squadMover, {
-    orders: [{ unit: moverUnit.id, type: "FACE", dir: (moverUnit.facing + 2) % 8 }],
+    orders: [{ unit: moverUnit.id, type: "MOVE", dir: stepY < 0 ? 0 : 4 }],
   });
   const squadAfter = await waitFor("squad turn applied", async () => {
     const updated = await readGame(a, squad.id);
@@ -465,8 +481,8 @@ async function main() {
   check(squadAfter.activePlayerId !== squadMover, "the turn passed to the other player");
   const viewsAfter = await Promise.all([viewDoc(a, uidA), viewDoc(b, uidB)]);
   check(viewsAfter.every((v) => v.round === squadAfter.round), "both views were rewritten for the new round");
-  const turned = JSON.parse(viewsAfter[uids.indexOf(squadMover)].stateJson).units.find((u) => u.id === moverUnit.id);
-  check(turned.facing === (moverUnit.facing + 2) % 8, "the order was applied to the mover's view");
+  const moved = JSON.parse(viewsAfter[uids.indexOf(squadMover)].stateJson).units.find((u) => u.id === moverUnit.id);
+  check(moved.y === moverUnit.y + stepY, "the order was applied to the mover's view");
 
   if (failures > 0) {
     console.error(`\n${failures} check(s) failed`);

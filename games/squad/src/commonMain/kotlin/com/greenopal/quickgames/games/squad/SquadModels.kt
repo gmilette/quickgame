@@ -3,7 +3,7 @@ package com.greenopal.quickgames.games.squad
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** One soldier. [facing] is a direction 0..7 (0 = north/up, clockwise). Dead units keep health 0. */
+/** One soldier. Dead units keep health 0. */
 @Serializable
 data class SquadUnit(
     val id: Int,
@@ -12,7 +12,6 @@ data class SquadUnit(
     val name: String,
     val x: Int,
     val y: Int,
-    val facing: Int,
     val health: Int,
     val ap: Int,
     val grenades: Int
@@ -41,7 +40,6 @@ data class Event(
     val unit: Int = -1,
     val x: Int = 0,
     val y: Int = 0,
-    val facing: Int = 0,
     val target: Int = -1,
     val tx: Int = 0,
     val ty: Int = 0,
@@ -55,7 +53,6 @@ data class Event(
 
 object EventKind {
     const val MOVE = "move"
-    const val TURN = "turn"
     const val SHOT = "shot"
     const val MELEE = "melee"
     const val THROW = "throw"
@@ -105,7 +102,7 @@ data class SquadState(
 }
 
 /**
- * One order. Which fields are used depends on [type]: MOVE/FACE/MELEE/SABOTAGE use [dir];
+ * One order. Which fields are used depends on [type]: MOVE/MELEE/SABOTAGE use [dir];
  * SNAP/AIM/AUTO use [target] (an enemy unit id); THROW uses [x],[y].
  */
 @Serializable
@@ -120,7 +117,6 @@ data class Order(
 
 object OrderType {
     const val MOVE = "MOVE"
-    const val FACE = "FACE"
     const val SNAP = "SNAP"
     const val AIM = "AIM"
     const val AUTO = "AUTO"
@@ -129,13 +125,17 @@ object OrderType {
     const val SABOTAGE = "SABOTAGE"
 
     val shots = setOf(SNAP, AIM, AUTO)
-    val withDir = setOf(MOVE, FACE, MELEE, SABOTAGE)
+    val withDir = setOf(MOVE, MELEE, SABOTAGE)
     val all = shots + withDir + THROW
 }
 
-/** A whole turn: every order for every unit, run in list order. */
+/**
+ * Orders run in list order. With [end] true (the default, as the bot sends) this is the rest of the
+ * turn and the turn passes; with [end] false the orders run straight away and the same player
+ * carries on, so the screen can show what they now see before they give the next order.
+ */
 @Serializable
-data class SquadTurn(val orders: List<Order>)
+data class SquadTurn(val orders: List<Order>, val end: Boolean = true)
 
 object SquadJson {
     val json = Json {

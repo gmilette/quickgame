@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.homestead
 
 import com.greenopal.quickgames.core.engine.EngineResult
 import com.greenopal.quickgames.core.engine.EngineValidation
+import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameEngine
 import com.greenopal.quickgames.core.engine.SeededRng
@@ -56,16 +57,21 @@ object HomesteadEngine : GameEngine {
 object HomesteadDefinition : GameDefinition {
     override val gameType = GameType.HOMESTEAD
     override val displayName = "Homestead"
-    override val configVariants = listOf("standard")
+    override val configVariants = Speed.variants
     override val engineVersion = 1
     override val turnDeadlineHours = Limits.TURN_DEADLINE_HOURS
 
-    override fun configJson(variant: String): String = """{"variant":"$variant"}"""
+    override fun configJson(variant: String): String = """{"variant":"$variant","rolls":${Speed.rolls(variant)}}"""
+
+    override fun variantLabel(variant: String): String = Speed.label(variant)
+
+    override val variantTitle = "Speed"
 
     override fun engine(): GameEngine = HomesteadEngine
 
     override fun initialStateJson(configJson: String, players: List<PlayerRef>, seed: Long): String {
         val order = players.sortedBy { it.playerIndex }.map { it.uid }
+        val config = runCatching { HomesteadJson.json.decodeFromString<HomesteadConfig>(configJson) }.getOrNull()
         val state = HomesteadState(
             phase = Phase.SETUP,
             order = order,
@@ -84,8 +90,19 @@ object HomesteadDefinition : GameDefinition {
             mostRaidersHolder = null,
             lastTurnEvents = emptyList(),
             events = emptyList(),
-            winner = null
+            winner = null,
+            rollsPerTurn = Speed.rolls(config?.variant ?: Speed.NORMAL)
         )
         return HomesteadJson.json.encodeToString(state)
+    }
+
+    override fun bot(): GameBot = HomesteadPracticeBot
+}
+
+/** Plays from the public view, which in Homestead is the whole state (see [HomesteadBot]). */
+private object HomesteadPracticeBot : GameBot {
+    override fun turnJson(viewJson: String, uid: String, configJson: String): String {
+        val state = HomesteadJson.json.decodeFromString<HomesteadState>(viewJson)
+        return HomesteadJson.json.encodeToString(HomesteadBot.turn(state, uid))
     }
 }

@@ -23,11 +23,19 @@ data class Tile(
     val reservedFor: String?
 )
 
+/**
+ * A caravan on the map. It fills up on one of its owner's source tiles and unloads at home.
+ * [route] is the tile it last loaded at; a caravan that isn't moved by hand runs there and back.
+ */
 @Serializable
 data class Caravan(
-    val target: Int? = null,
-    val hoursLeft: Int = 0,
-    val next: Int? = null
+    /** The tile it stands on, or null when it is at home. */
+    val at: Int? = null,
+    /** Units carried. Zero when empty. */
+    val load: Int = 0,
+    /** The tile the load came from. Only one of a player's caravans can carry from a tile at a time. */
+    val from: Int? = null,
+    val route: Int? = null
 )
 
 @Serializable
@@ -39,6 +47,9 @@ data class Trader(
     val monuments: Int = 0
 ) {
     val capacity: Int get() = SpiceContent.START_CAPACITY + loadLevel
+
+    /** Squares each caravan may move per turn. */
+    val moves: Int get() = SpiceContent.START_MOVES + camelLevel
     fun stockValue(): Int = stock.entries.sumOf { it.key.price * it.value }
 }
 
@@ -69,21 +80,26 @@ data class SpiceState(
 
     fun opponentOf(uid: String): String = players.first { it != uid }
     fun homeOf(uid: String): Int = if (players[0] == uid) SpiceContent.HOME_A else SpiceContent.HOME_B
+    fun positionOf(uid: String, caravan: Caravan): Int = caravan.at ?: homeOf(uid)
 }
 
+/**
+ * Moves one caravan by hand along [path], the squares it steps onto in order. An empty path keeps
+ * it where it is this turn, and fills it if it stands on one of its owner's source tiles.
+ */
 @Serializable
-data class Exchange(
-    val give: Map<Spice, Int>,
-    val take: Map<Spice, Int>
+data class CaravanMove(
+    val caravan: Int,
+    val path: List<Int>
 )
 
+/** One turn: caravan moves first (so spice brought home can be spent), then the action. */
 @Serializable
 data class SpiceTurn(
     val action: String,
     val tile: Int? = null,
     val payment: Map<Spice, Int> = emptyMap(),
-    val exchanges: List<Exchange> = emptyList(),
-    val assignments: List<Int?> = emptyList()
+    val moves: List<CaravanMove> = emptyList()
 )
 
 object SpiceJson {

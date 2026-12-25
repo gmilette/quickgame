@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.squad
 
 import com.greenopal.quickgames.core.engine.EngineResult
 import com.greenopal.quickgames.core.engine.EngineValidation
+import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameEngine
 import com.greenopal.quickgames.core.engine.SeededRng
@@ -101,4 +102,13 @@ object SquadDefinition : GameDefinition {
 
     override fun playerStateJson(stateJson: String, uid: String): String =
         SquadJson.json.encodeToString(SquadRules.view(SquadEngine.decode(stateJson), uid))
+
+    override fun bot(): GameBot = SquadPracticeBot
+}
+
+private object SquadPracticeBot : GameBot {
+    private val bot = SquadBot("practice")
+
+    override fun turnJson(viewJson: String, uid: String, configJson: String): String =
+        SquadJson.json.encodeToString(bot.turn(SquadEngine.decode(viewJson), uid))
 }

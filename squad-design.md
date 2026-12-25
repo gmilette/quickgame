@@ -1,6 +1,6 @@
 # Squad — Design (as built, 2026-11-21)
 
-A 2-player squad-tactics game for the quickgames platform (`gameType: "squad"`), using the mechanics of 1980s tactical wargames: action points, facing, snap/aimed/auto shots, opportunity fire, directional armour and hidden movement. Original setting, units and maps. **Every number is a starting point to tune by playtesting.**
+A 2-player squad-tactics game for the quickgames platform (`gameType: "squad"`), using the mechanics of 1980s tactical wargames: action points, snap/aimed/auto shots, opportunity fire and hidden movement. Soldiers have no facing (removed December 2026): they see all round, and armour is the same from every side. Original setting, units and maps. **Every number is a starting point to tune by playtesting.**
 
 Code: rules in `games/squad`, screen in `games/squad-ui`. All numbers live in `SquadContent.kt`.
 
@@ -17,12 +17,12 @@ Code: rules in `games/squad`, screen in `games/squad-ui`. All numbers live in `S
 ## 2. Map and movement
 
 - 9 wide × 11 tall. Floor `.`, wall `#` (blocks movement and sight), rubble `:` (slow, gives cover), core `C` (raid only; blocks movement, becomes rubble when destroyed).
-- 8 facings. Each 45° turn costs **1 AP**. A move turns the soldier to face its step first (and pays for the turn).
+- Soldiers step in any of 8 directions. There is no facing and turning is free.
 - A step costs **4 AP**, **6** diagonally, **+2** onto rubble. A diagonal step can't cut the corner of a wall or core. Squares with a soldier can't be entered.
 
 ## 3. Seeing
 
-- A soldier sees within **45° either side** of its facing, with a clear line (walls block, rubble doesn't), and always notices anything next to it.
+- A soldier sees all round, anything with a clear line (walls block, rubble doesn't).
 - A player sees an enemy only while one of their soldiers does. Enemies that drop out of sight leave a "last seen" marker.
 - When a soldier is shot, its side learns where the shot came from.
 
@@ -32,13 +32,11 @@ Code: rules in `games/squad`, screen in `games/squad-ui`. All numbers live in `S
 
 Hit chance = shot accuracy + skill bonus (unit skill × weapon skill factor; halved for auto, doubled for aimed) − 3 per square beyond 4 − 10 if the target is on rubble. Clamped to 5–95%.
 
-Damage = weapon damage × random 50–150% − armour on the side hit − 3 if the target is on rubble.
+Damage = weapon damage × random 50–150% − armour − 3 if the target is on rubble.
 
-Side hit: front if the attacker is within 45° of the target's facing, rear if more than 90° away, side otherwise.
+**Close combat** (adjacent only): chance = melee accuracy + attacker agility / 2 − defender agility / 2. Damage = melee damage × 50–150% − armour.
 
-**Close combat** (adjacent only): chance = melee accuracy + attacker agility / 2 − defender agility × (½ front, ¼ side, 0 rear). Damage = melee damage × 50–150% − armour.
-
-**Grenades.** Throw at a square in view within 6 squares, cost 25%. Lands on target with chance = agility, otherwise one square off. Explodes at the end of the thrower's turn: 20 × 50–150% − side armour to everyone in the 3×3 area.
+**Grenades.** Throw at a square in view within 6 squares, cost 25%. Lands on target with chance = agility, otherwise one square off. Explodes at the end of the thrower's turn: 20 × 50–150% − armour to everyone in the 3×3 area.
 
 **Opportunity fire.** During the opponent's turn, every soldier that can see a moving enemy fires one snap shot per enemy step, while it has at least **half its AP allowance** left and enough for the shot. AP left at the end of your turn is what your soldiers react with; it refills at the start of your next turn.
 
@@ -46,22 +44,27 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 ### Weapons
 
-| Weapon | Snap AP% / acc | Aimed | Auto (3 shots) | Skill factor | Damage | Melee AP% / acc / dmg |
-|---|---|---|---|---|---|---|
-| Auto-rifle | 25 / 45 | 50 / 65 | 40 / 30 | 30 | 14 | 30 / 40 / 8 |
-| Long rifle | 30 / 35 | 60 / 80 | — | 40 | 20 | 30 / 40 / 8 |
-| Heavy beam | 35 / 35 | 65 / 55 | 50 / 25 | 20 | 24 | 35 / 30 / 10 |
-| Blade | — | — | — | — | — | 20 / 70 / 20 |
+| Weapon | Snap AP% / acc | Aimed | Auto (3 shots) | Skill factor | Damage | Range: free squares / −acc per square after | Melee AP% / acc / dmg |
+|---|---|---|---|---|---|---|---|
+| Sidearm | 15 / 50 | 35 / 60 | — | 35 | 13 | 3 / 5 | 25 / 45 / 9 |
+| Auto-rifle | 25 / 45 | 50 / 65 | 40 / 30 | 30 | 14 | 4 / 3 | 30 / 40 / 8 |
+| Long rifle | 30 / 35 | 60 / 80 | — | 40 | 20 | 4 / 3 | 30 / 40 / 8 |
+| Heavy beam | 35 / 35 | 65 / 55 | 50 / 25 | 20 | 24 | 4 / 3 | 35 / 30 / 10 |
+| Blade | — | — | — | — | — | — | 20 / 70 / 20 |
+
+The Sergeant's sidearm is a one-handed pistol: cheap, accurate snap shots up close (which also makes it good at opportunity fire), no auto, lighter hits, and accuracy that falls off fast beyond 3 squares.
 
 ### Soldiers
 
-| Kind | AP | HP | Skill | Agility | Armour F/S/R | Weapon | Grenades |
+| Kind | AP | HP | Skill | Agility | Armour | Weapon | Grenades |
 |---|---|---|---|---|---|---|---|
-| Sergeant | 36 | 30 | 60 | 55 | 6/4/2 | Auto-rifle | 1 |
-| Trooper | 36 | 26 | 50 | 50 | 6/4/2 | Auto-rifle | 1 |
-| Marksman | 32 | 22 | 70 | 45 | 4/3/2 | Long rifle | 0 |
-| Heavy | 28 | 36 | 45 | 35 | 10/7/4 | Heavy beam | 0 |
-| Striker | 42 | 24 | 40 | 75 | 4/3/2 | Blade | 2 |
+| Sergeant | 36 | 30 | 60 | 55 | 6 | Sidearm | 1 |
+| Trooper | 36 | 26 | 50 | 50 | 6 | Auto-rifle | 1 |
+| Marksman | 32 | 22 | 70 | 45 | 4 | Long rifle | 0 |
+| Heavy | 28 | 36 | 45 | 35 | 10 | Heavy beam | 0 |
+| Striker | 42 | 24 | 40 | 75 | 4 | Blade | 2 |
+
+Armour is the old front value: with no facing, every hit counts as a hit from the front.
 
 ## 5. Skirmish
 
@@ -72,7 +75,7 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 ## 6. Raid
 
-- Player index 0 attacks with 5 (Sergeant, 2 Troopers, Heavy, Striker) from the bottom edge. Player index 1 defends a walled base at the top with 3 (Trooper, Marksman, Heavy), starting on guard with full AP.
+- Player index 0 attacks with 4 (Sergeant, Trooper, Heavy, Striker) from the bottom edge. Player index 1 defends a walled base at the top with 3 (Trooper, Marksman, Heavy), starting on guard with full AP.
 - **Sabotage** an adjacent core: 50% AP. Destroying **2 of 3** cores wins for the attacker, as does wiping out the defenders.
 - Defenders win by wiping out the attackers or lasting 12 rounds.
 
@@ -82,8 +85,13 @@ Side hit: front if the attacker is within 45° of the target's facing, rear if m
 
 | Matchup | Result |
 |---|---|
-| Skirmish, same bot both seats | first seat 41%, second 59%, median 10 turns |
-| Raid, same bot both sides | attacker 64%, defender 35%, median 9 turns |
+| Skirmish, same bot both seats | first seat 46%, second 53%, median 10 turns |
+| Raid, same bot both sides | attacker 49%, defender 50%, median 8 turns |
+| Raid, cautious / rushing attacker vs steady defender | attacker 53% / 79% |
+
+December 2026 rebalance: the Sergeant got the sidearm, Raid went from 5 attackers to 4 (one Trooper fewer; 5 won 69–100% depending on bot style), and the bot now charges with melee units. The simulation also prints per-kind damage, kills, survival and hit rate. With the Sergeant's sidearm, Sergeant and Trooper now deal about the same damage (25 per game in Skirmish); the Heavy is still the strongest unit (40 damage, 46% survive).
+
+The Striker still does almost nothing in bot games (under 5 damage, never survives): it has to walk into opportunity fire from defenders on guard. A rule that made agility reduce hit chance (−(agility − 50) / 2) didn't fix that and was dropped. Fixing it needs either smarter bots (approach through cover, wait for defenders to spend AP) or a rule for melee units, such as cover-to-cover dashes that don't draw opportunity fire.
 
 Seat balance swings a lot with small changes (opening AP of 50% → first seat 72%, 75% → 92%), so it is driven by the bots' fixed timing as much as by the rules. Real play should decide. Raid bots rarely destroy cores; most raids end in a firefight.
 

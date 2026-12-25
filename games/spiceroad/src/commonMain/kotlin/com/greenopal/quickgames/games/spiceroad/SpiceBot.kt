@@ -9,17 +9,56 @@ class BotStyle(
 
 object SpiceBot {
 
+    /** Moves the caravans first, then picks the action with whatever they brought home. */
     fun turn(state: SpiceState, uid: String, style: BotStyle): SpiceTurn {
+        val moves = caravanMoves(state, uid)
+        val moved = SpiceRules.move(state, uid, moves).state ?: state
+        return action(moved, uid, style).copy(moves = moves)
+    }
+
+    /** Spice value per turn that one caravan running to [tile] brings home, or 0 if it isn't worth it. */
+    fun rate(state: SpiceState, uid: String, tile: Tile): Double {
+        val turns = SpiceRules.runTurns(state, uid, tile.id) ?: return 0.0
+        val turnsLeft = state.totalHours - state.hour + 1
+        if (turns > turnsLeft) return 0.0
+        return (tile.spice?.price ?: 0).toDouble() * state.traders.getValue(uid).capacity / turns
+    }
+
+    /**
+     * Keeps loaded caravans and those already running to one of the best tiles on auto-run, and
+     * steers the rest by hand towards the best tile nobody is working yet.
+     */
+    fun caravanMoves(state: SpiceState, uid: String): List<CaravanMove> {
+        val trader = state.traders.getValue(uid)
+        val best = SpiceRules.ownedSources(state, uid)
+            .filter { rate(state, uid, it) > 0.0 }
+            .sortedByDescending { rate(state, uid, it) }
+            .map { it.id }
+            .take(trader.caravans.size)
+        val taken = trader.caravans.mapNotNull { it.from }.toMutableSet()
+        val moves = mutableListOf<CaravanMove>()
+        trader.caravans.forEachIndexed { i, caravan ->
+            if (caravan.load > 0) return@forEachIndexed
+            val keep = caravan.route?.takeIf { it in best && it !in taken }
+            if (keep != null) {
+                taken += keep
+                return@forEachIndexed
+            }
+            val target = best.firstOrNull { it !in taken } ?: return@forEachIndexed
+            taken += target
+            val path = SpiceRules.path(state, uid, state.positionOf(uid, caravan), target) ?: return@forEachIndexed
+            moves += CaravanMove(i, path.take(trader.moves))
+        }
+        return moves
+    }
+
+    private fun action(state: SpiceState, uid: String, style: BotStyle): SpiceTurn {
         val trader = state.traders.getValue(uid)
         val owned = SpiceRules.ownedSources(state, uid)
         val hoursLeft = state.totalHours - state.hour + 1
         val buildPhase = state.hour >= 1 + (state.totalHours * style.buildFrom).toInt()
 
-        fun rate(tile: Tile): Double {
-            val trip = SpiceRules.tripHours(state, uid, tile.id) ?: return 0.0
-            if (trip > hoursLeft) return 0.0
-            return tile.spice!!.price.toDouble() * trader.capacity / trip
-        }
+        fun rate(tile: Tile): Double = this.rate(state, uid, tile)
 
         val target = SpiceRules.claimable(state, uid)
             .filter { rate(it) > 0.0 }
@@ -53,36 +92,7 @@ object SpiceBot {
             ?: explore()
             ?: SpiceTurn(SpiceContent.WAIT)
 
-        return withAssignments(state, uid, choice)
-    }
-
-    fun withAssignments(state: SpiceState, uid: String, choice: SpiceTurn): SpiceTurn {
-        val trader = state.traders.getValue(uid)
-        val hoursLeft = state.totalHours - state.hour + 1
-        fun rate(tile: Tile): Double {
-            val trip = SpiceRules.tripHours(state, uid, tile.id) ?: return 0.0
-            if (trip > hoursLeft) return 0.0
-            return tile.spice!!.price.toDouble() / trip
-        }
-        val claimed = choice.tile?.takeIf { choice.action == SpiceContent.EXPLORE }?.let { state.tiles[it] }
-        val caravanCount = trader.caravans.size + if (choice.action == SpiceContent.HIRE) 1 else 0
-        val workable = (SpiceRules.ownedSources(state, uid) + listOfNotNull(claimed))
-            .filter { rate(it) > 0.0 }
-            .sortedByDescending { rate(it) }
-            .take(caravanCount)
-            .map { it.id }
-        val assignments = arrayOfNulls<Int>(caravanCount)
-        val unplaced = workable.toMutableList()
-        trader.caravans.forEachIndexed { i, caravan ->
-            if (caravan.next in unplaced) {
-                assignments[i] = caravan.next
-                unplaced -= caravan.next!!
-            }
-        }
-        for (i in assignments.indices) {
-            if (assignments[i] == null && unplaced.isNotEmpty()) assignments[i] = unplaced.removeAt(0)
-        }
-        return choice.copy(assignments = assignments.toList())
+        return choice
     }
 
     fun pay(trader: Trader, cost: Int, kinds: Int): Map<Spice, Int>? = SpiceRules.suggestPayment(trader, cost, kinds)

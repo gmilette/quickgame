@@ -2,7 +2,6 @@ package com.greenopal.quickgames.games.squad
 
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /** Eight directions, 0 = north (up the screen), clockwise. */
 object Dir {
@@ -10,12 +9,6 @@ object Dir {
     val dy = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
 
     fun diagonal(dir: Int): Boolean = dir % 2 == 1
-
-    /** Number of 45° steps between two facings, 0..4. */
-    fun diff(a: Int, b: Int): Int {
-        val d = abs(a - b) % 8
-        return min(d, 8 - d)
-    }
 
     /** The direction closest to the vector (dx, dy); 0 for a zero vector. Integer-only, so it is identical on every platform. */
     fun toward(dx: Int, dy: Int): Int {
@@ -63,17 +56,6 @@ class Grid(val rows: List<String>, private val cores: List<Core>) {
 
 object Vision {
 
-    /** Within 45° either side of [facing]. Integer-only. */
-    fun inArc(facing: Int, fromX: Int, fromY: Int, toX: Int, toY: Int): Boolean {
-        val tx = (toX - fromX).toLong()
-        val ty = (toY - fromY).toLong()
-        if (tx == 0L && ty == 0L) return true
-        val dot = Dir.dx[facing] * tx + Dir.dy[facing] * ty
-        if (dot <= 0) return false
-        val len = if (Dir.diagonal(facing)) 2L else 1L
-        return 2 * dot * dot >= len * (tx * tx + ty * ty)
-    }
-
     /**
      * Line of sight between square centres, blocked by walls. The line is sampled four times per
      * square; a sample on a square edge is blocked only when every square it touches is a wall,
@@ -101,9 +83,9 @@ object Vision {
     private fun cells(f: Int, scale: Int): List<Int> =
         if (f % scale == 0) listOf(f / scale - 1, f / scale) else listOf(f / scale)
 
-    /** A unit can aim at a square in its arc with a clear line. */
+    /** A unit sees all round: it can aim at any square with a clear line. */
     fun canTargetSquare(grid: Grid, u: SquadUnit, x: Int, y: Int): Boolean =
-        inArc(u.facing, u.x, u.y, x, y) && clear(grid, u.x, u.y, x, y)
+        clear(grid, u.x, u.y, x, y)
 
     /** A unit notices anything next to it, and anything it could aim at. */
     fun seesSquare(grid: Grid, u: SquadUnit, x: Int, y: Int): Boolean =

@@ -3,7 +3,7 @@ package com.greenopal.quickgames.games.squad
 import com.greenopal.quickgames.core.engine.SeededRng
 import kotlin.math.max
 
-/** A path for one unit: the directions to step in, and the AP it costs including turns. */
+/** A path for one unit: the directions to step in, and the AP it costs. */
 data class Route(val dirs: List<Int>, val cost: Int)
 
 /** The result of running a player's planned orders without the opponent or dice. */
@@ -14,8 +14,6 @@ object SquadRules {
     // ---- costs and chances (shared by the engine, the screen and the bot) ----
 
     fun apCost(u: SquadUnit, pct: Int): Int = max(1, u.stats.ap * pct / 100)
-
-    fun turnCost(from: Int, to: Int): Int = Dir.diff(from, to) * SquadContent.TURN_COST
 
     fun stepCost(grid: Grid, dir: Int, toX: Int, toY: Int): Int =
         (if (Dir.diagonal(dir)) SquadContent.DIAGONAL_COST else SquadContent.MOVE_COST) +
@@ -32,7 +30,7 @@ object SquadRules {
     }
 
     fun moveCost(grid: Grid, u: SquadUnit, dir: Int): Int =
-        turnCost(u.facing, dir) + stepCost(grid, dir, u.x + Dir.dx[dir], u.y + Dir.dy[dir])
+        stepCost(grid, dir, u.x + Dir.dx[dir], u.y + Dir.dy[dir])
 
     /** Opportunity fire needs at least half the AP allowance left, and enough for a snap shot. */
     fun canReact(u: SquadUnit): Boolean {
@@ -44,14 +42,6 @@ object SquadRules {
     fun meleeCost(u: SquadUnit): Int = apCost(u, u.stats.weapon.meleePct)
     fun throwCost(u: SquadUnit): Int = apCost(u, SquadContent.THROW_PCT)
     fun sabotageCost(u: SquadUnit): Int = apCost(u, SquadContent.SABOTAGE_PCT)
-
-    /** 0 = front, 1 = side, 2 = rear, seen from the square ([fromX], [fromY]). */
-    fun side(target: SquadUnit, fromX: Int, fromY: Int): Int =
-        when (Dir.diff(target.facing, Dir.toward(fromX - target.x, fromY - target.y))) {
-            0, 1 -> 0
-            2 -> 1
-            else -> 2
-        }
 
     private fun clampChance(value: Int): Int = value.coerceIn(SquadContent.MIN_CHANCE, SquadContent.MAX_CHANCE)
 
@@ -65,21 +55,14 @@ object SquadRules {
             else -> bonus
         }
         val range = Dir.distance(shooter.x, shooter.y, target.x, target.y)
-        chance -= SquadContent.RANGE_PENALTY * max(0, range - SquadContent.RANGE_FREE)
+        chance -= weapon.rangePenalty * max(0, range - weapon.rangeFree)
         if (grid.rubble(target.x, target.y)) chance -= SquadContent.COVER_ACCURACY
         return clampChance(chance)
     }
 
-    /** The defender's agility counts in full from the front, half from the side, not at all from behind. */
-    fun meleeChance(attacker: SquadUnit, defender: SquadUnit, fromX: Int = attacker.x, fromY: Int = attacker.y): Int {
-        val agility = defender.stats.agility
-        val defence = when (side(defender, fromX, fromY)) {
-            0 -> agility / 2
-            1 -> agility / 4
-            else -> 0
-        }
-        return clampChance(attacker.stats.weapon.meleeAccuracy + attacker.stats.agility / 2 - defence)
-    }
+    /** Half of each side's agility counts: the attacker's for, the defender's against. */
+    fun meleeChance(attacker: SquadUnit, defender: SquadUnit): Int =
+        clampChance(attacker.stats.weapon.meleeAccuracy + attacker.stats.agility / 2 - defender.stats.agility / 2)
 
     fun throwChance(u: SquadUnit): Int = clampChance(u.stats.agility)
 
@@ -90,6 +73,7 @@ object SquadRules {
         if (state.complete) return listOf("gameOver")
         if (state.activePlayer() != uid) return listOf("notYourTurn")
         if (turn.orders.size > SquadContent.MAX_ORDERS) return listOf("tooManyOrders")
+        if (!turn.end && turn.orders.isEmpty()) return listOf("noOrders")
         val grid = Grid(state)
         val errors = mutableListOf<String>()
         for (order in turn.orders) {
@@ -111,7 +95,7 @@ object SquadRules {
     fun play(state: SquadState, uid: String, turn: SquadTurn, rng: SeededRng): SquadState {
         val sim = Sim(state, uid, rng)
         turn.orders.forEach { sim.run(it) }
-        return sim.finishTurn()
+        return sim.finish(endTurn = turn.end)
     }
 
     /**
@@ -149,20 +133,22 @@ object SquadRules {
     // ---- paths ----
 
     /**
-     * The cheapest route (in AP, counting turns) for [u] to reach ([toX], [toY]), treating every unit
-     * in [state] as an obstacle. Null if there is no way there.
+     * The cheapest route (in AP) for [u] to reach ([toX], [toY]), treating every unit in [state] as
+     * an obstacle. Null if there is no way there.
      */
     fun route(state: SquadState, u: SquadUnit, toX: Int, toY: Int): Route? {
         val grid = Grid(state)
         if (!grid.inside(toX, toY)) return null
         if (u.x == toX && u.y == toY) return Route(emptyList(), 0)
         val others = state.units.filter { it.id != u.id }
-        val size = grid.width * grid.height * 8
-        fun node(x: Int, y: Int, f: Int) = (y * grid.width + x) * 8 + f
+        val size = grid.width * grid.height
+        fun node(x: Int, y: Int) = y * grid.width + x
         val dist = IntArray(size) { Int.MAX_VALUE }
         val prev = IntArray(size) { -1 }
+        // The direction of the step that reached each square, to read the route back.
+        val via = IntArray(size) { -1 }
         val buckets = mutableMapOf<Int, MutableList<Int>>()
-        val startNode = node(u.x, u.y, u.facing)
+        val startNode = node(u.x, u.y)
         dist[startNode] = 0
         buckets.getOrPut(0) { mutableListOf() } += startNode
         var cost = 0
@@ -174,10 +160,8 @@ object SquadRules {
                 for (n in bucket) {
                     pending -= 1
                     if (dist[n] != cost) continue
-                    val f = n % 8
-                    val cell = n / 8
-                    val x = cell % grid.width
-                    val y = cell / grid.width
+                    val x = n % grid.width
+                    val y = n / grid.width
                     if (x == toX && y == toY) {
                         best = n
                         break
@@ -186,11 +170,12 @@ object SquadRules {
                         if (!canStep(grid, others, x, y, d)) continue
                         val nx = x + Dir.dx[d]
                         val ny = y + Dir.dy[d]
-                        val next = node(nx, ny, d)
-                        val c = cost + turnCost(f, d) + stepCost(grid, d, nx, ny)
+                        val next = node(nx, ny)
+                        val c = cost + stepCost(grid, d, nx, ny)
                         if (c < dist[next]) {
                             dist[next] = c
                             prev[next] = n
+                            via[next] = d
                             buckets.getOrPut(c) { mutableListOf() } += next
                             pending += 1
                         }
@@ -203,7 +188,7 @@ object SquadRules {
         val dirs = mutableListOf<Int>()
         var n = best
         while (n != startNode) {
-            dirs += n % 8
+            dirs += via[n]
             n = prev[n]
         }
         dirs.reverse()
@@ -272,7 +257,6 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         if (u.id in halted) return fail(order, "halted")
         return when (order.type) {
             OrderType.MOVE -> move(u, order)
-            OrderType.FACE -> face(u, order)
             in OrderType.shots -> shoot(u, order)
             OrderType.MELEE -> melee(u, order)
             OrderType.THROW -> throwGrenade(u, order)
@@ -287,11 +271,11 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         val cost = SquadRules.moveCost(grid, u, dir)
         if (u.ap < cost) return fail(order, "noAp")
         val before = if (live) Vision.visibleEnemies(grid, units, mover) else emptySet()
-        val moved = u.copy(x = u.x + Dir.dx[dir], y = u.y + Dir.dy[dir], facing = dir, ap = u.ap - cost)
+        val moved = u.copy(x = u.x + Dir.dx[dir], y = u.y + Dir.dy[dir], ap = u.ap - cost)
         put(moved)
         record(
             Event(
-                turn, EventKind.MOVE, unit = u.id, x = moved.x, y = moved.y, facing = dir, tx = u.x, ty = u.y,
+                turn, EventKind.MOVE, unit = u.id, x = moved.x, y = moved.y, tx = u.x, ty = u.y,
                 seenBy = seenBy(listOf(mover), listOf(u.x to u.y, moved.x to moved.y))
             )
         )
@@ -305,21 +289,6 @@ private class Sim(private val start: SquadState, private val mover: String, priv
             reactionFire(u.id)
             observe()
         }
-        return null
-    }
-
-    private fun face(u: SquadUnit, order: Order): String? {
-        val cost = SquadRules.turnCost(u.facing, order.dir)
-        if (u.ap < cost) return fail(order, "noAp")
-        val turned = u.copy(facing = order.dir, ap = u.ap - cost)
-        put(turned)
-        record(
-            Event(
-                turn, EventKind.TURN, unit = u.id, x = u.x, y = u.y, facing = order.dir,
-                seenBy = seenBy(listOf(mover), listOf(u.x to u.y))
-            )
-        )
-        observe()
         return null
     }
 
@@ -347,7 +316,7 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         val hit = rng!!.nextInt(100) < chance
         val damage = if (hit) {
             val cover = if (grid.rubble(t.x, t.y)) SquadContent.COVER_ARMOUR else 0
-            max(0, roll(s.stats.weapon.damage) - t.stats.armour[SquadRules.side(t, s.x, s.y)] - cover)
+            max(0, roll(s.stats.weapon.damage) - t.stats.armour - cover)
         } else {
             0
         }
@@ -382,21 +351,21 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         val ty = u.y + Dir.dy[order.dir]
         val target = units.firstOrNull { it.alive && it.x == tx && it.y == ty && it.owner != mover }
             ?: return fail(order, "noTarget")
-        val cost = SquadRules.turnCost(u.facing, order.dir) + SquadRules.meleeCost(u)
+        val cost = SquadRules.meleeCost(u)
         if (u.ap < cost) return fail(order, "noAp")
-        val attacker = u.copy(facing = order.dir, ap = u.ap - cost)
+        val attacker = u.copy(ap = u.ap - cost)
         put(attacker)
         if (live) {
             val chance = SquadRules.meleeChance(attacker, target)
             val hit = rng!!.nextInt(100) < chance
             val damage = if (hit) {
-                max(0, roll(attacker.stats.weapon.meleeDamage) - target.stats.armour[SquadRules.side(target, u.x, u.y)])
+                max(0, roll(attacker.stats.weapon.meleeDamage) - target.stats.armour)
             } else {
                 0
             }
             record(
                 Event(
-                    turn, EventKind.MELEE, unit = u.id, x = u.x, y = u.y, facing = order.dir, target = target.id,
+                    turn, EventKind.MELEE, unit = u.id, x = u.x, y = u.y, target = target.id,
                     tx = tx, ty = ty, chance = chance, hit = hit, damage = damage,
                     seenBy = seenBy(listOf(mover, target.owner), listOf(u.x to u.y))
                 )
@@ -446,16 +415,16 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         val cy = u.y + Dir.dy[order.dir]
         val index = cores.indexOfFirst { it.x == cx && it.y == cy && !it.destroyed }
         if (index < 0) return fail(order, "noCore")
-        val cost = SquadRules.turnCost(u.facing, order.dir) + SquadRules.sabotageCost(u)
+        val cost = SquadRules.sabotageCost(u)
         if (u.ap < cost) return fail(order, "noAp")
-        put(u.copy(facing = order.dir, ap = u.ap - cost))
+        put(u.copy(ap = u.ap - cost))
         if (live) {
             cores[index] = cores[index].copy(destroyed = true)
             grid = Grid(SquadContent.map(start.mode), cores.toList())
             scores[mover] = scores.getValue(mover) + 1
             record(
                 Event(
-                    turn, EventKind.SABOTAGE, unit = u.id, x = u.x, y = u.y, facing = order.dir, tx = cx, ty = cy,
+                    turn, EventKind.SABOTAGE, unit = u.id, x = u.x, y = u.y, tx = cx, ty = cy,
                     seenBy = start.players
                 )
             )
@@ -487,7 +456,7 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         record(Event(turn, EventKind.BLAST, x = x, y = y, seenBy = seenBy(listOf(owner), listOf(at))))
         for (dy in -1..1) for (dx in -1..1) {
             val t = units.firstOrNull { it.alive && it.x == x + dx && it.y == y + dy } ?: continue
-            val damage = max(0, roll(SquadContent.GRENADE_DAMAGE) - t.stats.armour[1])
+            val damage = max(0, roll(SquadContent.GRENADE_DAMAGE) - t.stats.armour)
             record(
                 Event(
                     turn, EventKind.HURT, unit = t.id, x = t.x, y = t.y, damage = damage,
@@ -500,11 +469,17 @@ private class Sim(private val start: SquadState, private val mover: String, priv
 
     fun snapshot(): SquadState = start.copy(units = units.toList(), cores = cores.toList())
 
-    fun finishTurn(): SquadState {
+    /**
+     * Ends this submission: grenades thrown in it go off, and if [endTurn] the centre is scored and
+     * the turn passes. Otherwise the same player keeps the turn, and the game only ends early if a
+     * side has been wiped out or a score target reached.
+     */
+    fun finish(endTurn: Boolean): SquadState {
         val opponent = start.opponentOf(mover)
         for ((owner, at) in grenades) explode(owner, at)
+        grenades.clear()
 
-        if (!raid) {
+        if (endTurn && !raid) {
             val mine = units.any { it.alive && it.owner == mover && SquadContent.inZone(it.x, it.y) }
             val theirs = units.any { it.alive && it.owner == opponent && SquadContent.inZone(it.x, it.y) }
             if (mine && !theirs) {
@@ -514,11 +489,15 @@ private class Sim(private val start: SquadState, private val mover: String, priv
         }
         observe()
 
-        val nextTurn = turn + 1
+        val nextTurn = if (endTurn) turn + 1 else turn
         val remaining = start.players.associateWith { p -> units.count { it.alive && it.owner == p } }
         val outcome = outcome(remaining, nextTurn)
 
-        val refreshed = units.map { if (it.alive && it.owner == opponent) it.copy(ap = it.stats.ap) else it }
+        val refreshed = if (endTurn) {
+            units.map { if (it.alive && it.owner == opponent) it.copy(ap = it.stats.ap) else it }
+        } else {
+            units.toList()
+        }
         return start.copy(
             turn = nextTurn,
             units = refreshed,

@@ -23,8 +23,8 @@ object SpiceContent {
 
     const val TURN_DEADLINE_HOURS = 24
     const val START_CAPACITY = 3
+    const val START_MOVES = 2
     const val ROYAL_TRIBUTE = 6
-    const val EXCHANGE_RATE = 2
 
     val hireCosts = listOf(6, 12, 18)
     val loadCosts = listOf(6, 12, 18)

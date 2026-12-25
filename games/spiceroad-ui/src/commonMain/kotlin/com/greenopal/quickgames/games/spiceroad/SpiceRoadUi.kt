@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -60,9 +58,7 @@ object SpiceRoadUi : GameUi {
         "paymentTooSmall" to "You can't afford this yet",
         "paymentNeedsMoreSpices" to "You need more different spices for this monument",
         "tileNotClaimable" to "You can't claim that tile",
-        "upgradeMaxed" to "That upgrade is at its top level",
-        "tileAssignedTwice" to "Two caravans can't work the same tile",
-        "exchangeNotInStock" to "You don't have the spice for that exchange"
+        "upgradeMaxed" to "That upgrade is at its top level"
     )
 
     @Composable
@@ -76,23 +72,26 @@ object SpiceRoadUi : GameUi {
 
         var action by remember(game.stateJson) { mutableStateOf<String?>(null) }
         var exploreTile by remember(game.stateJson) { mutableStateOf<Int?>(null) }
-        var exchanges by remember(game.stateJson) { mutableStateOf(listOf<Exchange>()) }
-        var overrides by remember(game.stateJson) { mutableStateOf(mapOf<Int, Int>()) }
+        // Hand moves planned this turn: caravan index to the squares it steps onto.
+        var handMoves by remember(game.stateJson) { mutableStateOf(mapOf<Int, List<Int>>()) }
         var selectedCaravan by remember(game.stateJson) { mutableStateOf<Int?>(null) }
-        var giveSpice by remember(game.stateJson) { mutableStateOf<Spice?>(null) }
-        var takeSpice by remember(game.stateJson) { mutableStateOf<Spice?>(null) }
         var submitted by remember(game.stateJson) { mutableStateOf(false) }
 
-        val trading = SpiceRules.afterExchanges(me, exchanges)
+        val canAct = myTurn && !submitted && !state.complete
+        val moves = handMoves.map { (i, path) -> CaravanMove(i, path) }
+        // Where the caravans end up this turn, with auto-runs, so the board and the cost show the plan.
+        val planned = if (canAct) SpiceRules.move(state, myUid, moves).state ?: state else state
+        val plannedMe = planned.traders.getValue(myUid)
+
         val claimable = remember(state) { SpiceRules.claimable(state, myUid).map { it.id }.toSet() }
+        val selectedStart = selectedCaravan?.let { me.caravans.getOrNull(it) }?.let { state.positionOf(myUid, it) }
+        val reachable = selectedStart?.let { SpiceRules.reachable(state, myUid, it) } ?: emptySet()
         val pendingTile = exploreTile.takeIf { action == SpiceContent.EXPLORE }
         val cost = action?.let { SpiceRules.cost(state, myUid, it, pendingTile) }
         val kinds = if (action == SpiceContent.MONUMENT) SpiceContent.monumentKinds(me.monuments) else 0
-        val payment = cost?.let { SpiceRules.suggestPayment(trading, it, kinds) }
-        val assignments = assignments(state, myUid, me, action, pendingTile, overrides)
-        val turn = action?.let { SpiceTurn(it, pendingTile, payment ?: emptyMap(), exchanges, assignments) }
+        val payment = cost?.let { SpiceRules.suggestPayment(plannedMe, it, kinds) }
+        val turn = action?.let { SpiceTurn(it, pendingTile, payment ?: emptyMap(), moves) }
         val outcome = turn?.let { SpiceRules.play(state, myUid, it) }
-        val canAct = myTurn && !submitted
 
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -115,11 +114,13 @@ object SpiceRoadUi : GameUi {
                 )
             }
 
-            Board(state, myUid, me, claimable, pendingTile, assignments, canAct) { id ->
+            val lit = if (selectedCaravan != null) reachable else claimable
+            Board(planned, myUid, lit, pendingTile, canAct) { id ->
                 val caravan = selectedCaravan
-                val tile = state.tiles[id]
-                if (caravan != null && (tile.owner == myUid && tile.kind == SpiceContent.SOURCE || id == pendingTile)) {
-                    overrides = overrides.filterValues { it != id } + (caravan to id)
+                if (caravan != null && selectedStart != null) {
+                    if (id in reachable) {
+                        SpiceRules.path(state, myUid, selectedStart, id)?.let { handMoves = handMoves + (caravan to it) }
+                    }
                     selectedCaravan = null
                 } else if (id in claimable) {
                     action = SpiceContent.EXPLORE
@@ -127,20 +128,21 @@ object SpiceRoadUi : GameUi {
                 }
             }
 
-            Panel("YOUR SPICE (worth ${trading.stockValue()})") {
-                if (trading.stock.isEmpty()) Text("None yet", style = MaterialTheme.typography.bodyMedium)
-                for ((spice, units) in trading.stock.entries.sortedBy { it.key.ordinal }) {
+            Panel("YOUR SPICE (worth ${plannedMe.stockValue()})") {
+                if (plannedMe.stock.isEmpty()) Text("None yet", style = MaterialTheme.typography.bodyMedium)
+                for ((spice, units) in plannedMe.stock.entries.sortedBy { it.key.ordinal }) {
                     Text(
                         "$units ${name(spice)}  (${spice.price} each)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = tierColor(spice)
                     )
                 }
-                if (state.lastDeliveries.isNotEmpty()) {
-                    val mine = state.lastDeliveries.filter { it.uid == myUid }
-                    val theirs = state.lastDeliveries.filter { it.uid == oppUid }
+                if (planned.lastDeliveries.isNotEmpty()) {
+                    val mine = planned.lastDeliveries.filter { it.uid == myUid }
+                    val theirs = planned.lastDeliveries.filter { it.uid == oppUid }
                     Text(
-                        "Last hour: you +" + describe(sum(mine)) + ", $oppName +" + describe(sum(theirs)),
+                        (if (canAct) "This turn" else "Last turn") + ": you +" + describe(sum(mine)) +
+                            ", $oppName +" + describe(sum(theirs)),
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -149,31 +151,46 @@ object SpiceRoadUi : GameUi {
             Panel("CARAVANS: ${level(SpiceContent.caravanNames, me.caravans.size - 1)}") {
                 Text(
                     "${level(SpiceContent.loadNames, me.loadLevel)} carry ${me.capacity} | " +
-                        "${level(SpiceContent.camelNames, me.camelLevel)} save ${me.camelLevel}h",
+                        "${level(SpiceContent.camelNames, me.camelLevel)} move ${me.moves} squares a turn",
                     style = MaterialTheme.typography.labelMedium
                 )
-                assignments.forEachIndexed { i, tileId ->
-                    val caravan = me.caravans.getOrNull(i)
-                    val route = tileId?.let { id ->
-                        val spice = state.tiles[id].spice?.let { name(it) } ?: "?"
-                        val trip = SpiceRules.tripHours(state, myUid, id)
-                        "$spice, " + (trip?.let { "${it}h trip" } ?: "route blocked")
-                    } ?: "no route"
-                    val onRoad = caravan?.target?.let { ", back in ${caravan.hoursLeft}h" } ?: ""
+                plannedMe.caravans.forEachIndexed { i, caravan ->
+                    val how = when {
+                        i in handMoves -> " (moved by you)"
+                        caravan.route != null -> " (auto-run)"
+                        else -> ""
+                    }
                     Text(
-                        "${i + 1}: $route$onRoad",
+                        "C${i + 1}: ${caravanText(planned, myUid, caravan)}$how",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.fillMaxWidth()
                             .border(1.dp, if (selectedCaravan == i) PixelPalette.secondary else Color.Transparent)
-                            .clickable(enabled = canAct) { selectedCaravan = if (selectedCaravan == i) null else i }
+                            .clickable(enabled = canAct && i < me.caravans.size) {
+                                selectedCaravan = if (selectedCaravan == i) null else i
+                            }
                             .padding(4.dp)
                     )
                 }
-                Text(
-                    if (selectedCaravan != null) "Now tap one of your tiles to send this caravan there"
-                    else "Tap a caravan, then one of your tiles, to change its route",
-                    style = MaterialTheme.typography.labelMedium
-                )
+                val selected = selectedCaravan
+                if (selected != null) {
+                    Text("Tap a lit square to move C${selected + 1} there", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Choice("Stay put", selected = false, enabled = canAct, modifier = Modifier.weight(1f)) {
+                            handMoves = handMoves + (selected to emptyList())
+                            selectedCaravan = null
+                        }
+                        Choice("Auto-run", selected = false, enabled = canAct && selected in handMoves, modifier = Modifier.weight(1f)) {
+                            handMoves = handMoves - selected
+                            selectedCaravan = null
+                        }
+                    }
+                } else {
+                    Text(
+                        "Caravans fill up on your tiles and unload at home. Once filled at a tile they keep " +
+                            "running there on their own. Tap one to move it yourself.",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
 
             if (game.status == GameStatus.ACTIVE && !state.complete) {
@@ -192,35 +209,9 @@ object SpiceRoadUi : GameUi {
                             for ((id, label) in row) {
                                 Choice(label, selected = action == id, enabled = canAct, modifier = Modifier.weight(1f)) {
                                     action = id
+                                    selectedCaravan = null
                                 }
                             }
-                        }
-                    }
-                }
-
-                Panel("EXCHANGE (give double the value you take)") {
-                    val revealed = state.tiles.filter { it.faceUp }.mapNotNull { it.spice }.distinct().sortedBy { it.ordinal }
-                    Text("Give", style = MaterialTheme.typography.labelMedium)
-                    SpiceChips(trading.stock.keys.sortedBy { it.ordinal }, giveSpice, canAct) { giveSpice = it }
-                    Text("Take", style = MaterialTheme.typography.labelMedium)
-                    SpiceChips(revealed, takeSpice, canAct) { takeSpice = it }
-                    val give = giveSpice
-                    val take = takeSpice
-                    if (give != null && take != null && give != take) {
-                        val units = (SpiceContent.EXCHANGE_RATE * take.price + give.price - 1) / give.price
-                        val affordable = (trading.stock[give] ?: 0) >= units
-                        Choice(
-                            "Swap $units ${name(give)} for 1 ${name(take)}",
-                            selected = false,
-                            enabled = canAct && affordable,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            exchanges = exchanges + Exchange(mapOf(give to units), mapOf(take to 1))
-                        }
-                    }
-                    if (exchanges.isNotEmpty()) {
-                        Choice("Undo ${exchanges.size} swap(s)", selected = false, enabled = canAct, modifier = Modifier.fillMaxWidth()) {
-                            exchanges = emptyList()
                         }
                     }
                 }
@@ -260,6 +251,31 @@ object SpiceRoadUi : GameUi {
         }
     }
 
+    private fun caravanText(state: SpiceState, uid: String, caravan: Caravan): String {
+        val where = caravan.at?.let { at -> state.tiles[at].spice?.let { "on ${name(it)}" } ?: "on the road" } ?: "at home"
+        val carrying = if (caravan.load > 0) {
+            val spice = caravan.from?.let { state.tiles[it].spice }
+            ", carrying ${caravan.load} ${spice?.let { name(it) } ?: ""}".trimEnd()
+        } else {
+            ", empty"
+        }
+        val route = caravan.route?.let { tile ->
+            val spice = state.tiles[tile].spice?.let { name(it) } ?: "?"
+            val turns = SpiceRules.runTurns(state, uid, tile)
+            "; runs $spice" + (turns?.let { " every ${formatTurns(it)}" } ?: ", route blocked")
+        } ?: ""
+        return where + carrying + route
+    }
+
+    private fun formatTurns(turns: Double): String {
+        val whole = turns.toInt()
+        return if (turns == whole.toDouble()) {
+            if (whole == 1) "turn" else "$whole turns"
+        } else {
+            "${(turns * 10).toInt() / 10.0} turns"
+        }
+    }
+
     private fun level(names: List<String>, index: Int): String = names[index.coerceIn(0, names.size - 1)]
 
     private fun upgradeLabel(trader: Trader, action: String, names: List<String>, nextIndex: Int): String {
@@ -269,32 +285,6 @@ object SpiceRoadUi : GameUi {
 
     private fun sum(deliveries: List<Delivery>): Map<Spice, Int> =
         deliveries.groupBy { it.spice }.mapValues { entry -> entry.value.sumOf { it.units } }
-
-    private fun assignments(
-        state: SpiceState,
-        uid: String,
-        me: Trader,
-        action: String?,
-        pendingTile: Int?,
-        overrides: Map<Int, Int>
-    ): List<Int?> {
-        val count = me.caravans.size + if (action == SpiceContent.HIRE) 1 else 0
-        val result = MutableList(count) { i -> overrides[i] ?: me.caravans.getOrNull(i)?.next }
-        for ((i, id) in overrides) {
-            for (j in result.indices) if (j != i && result[j] == id) result[j] = null
-        }
-        val workable = (SpiceRules.ownedSources(state, uid).map { it.id } + listOfNotNull(pendingTile))
-            .filter { it !in result }
-            .sortedByDescending { id ->
-                val trip = SpiceRules.tripHours(state, uid, id) ?: return@sortedByDescending 0.0
-                (state.tiles[id].spice?.price ?: 0).toDouble() / trip
-            }
-            .toMutableList()
-        for (i in result.indices) {
-            if (result[i] == null && workable.isNotEmpty()) result[i] = workable.removeAt(0)
-        }
-        return result
-    }
 
     private fun statusText(game: GameDoc, state: SpiceState, myUid: String, myTurn: Boolean, submitted: Boolean): String = when {
         game.status == GameStatus.FORFEITED && game.winnerUid == myUid -> "Opponent forfeited - you win!"
@@ -307,17 +297,22 @@ object SpiceRoadUi : GameUi {
         else -> "Waiting for opponent..."
     }
 
+    /** The map, with each player's caravans where they stand in [state] (C for yours, T for theirs). */
     @Composable
     private fun Board(
         state: SpiceState,
         myUid: String,
-        me: Trader,
-        claimable: Set<Int>,
+        lit: Set<Int>,
         pendingTile: Int?,
-        assignments: List<Int?>,
         enabled: Boolean,
         onTap: (Int) -> Unit
     ) {
+        val oppUid = state.opponentOf(myUid)
+        fun markers(uid: String, prefix: String, tile: Int): String =
+            state.traders.getValue(uid).caravans.mapIndexedNotNull { i, c ->
+                if (state.positionOf(uid, c) != tile) null else "$prefix${i + 1}" + if (c.load > 0) "*" else ""
+            }.joinToString(" ")
+
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             for (y in 0 until SpiceContent.SIZE) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -331,7 +326,7 @@ object SpiceRoadUi : GameUi {
                         }
                         val edge = when {
                             tile.id == pendingTile -> PixelPalette.secondary
-                            enabled && tile.id in claimable -> PixelPalette.accent
+                            enabled && tile.id in lit -> PixelPalette.accent
                             else -> Color.Transparent
                         }
                         val top = when (tile.kind) {
@@ -339,11 +334,8 @@ object SpiceRoadUi : GameUi {
                             SpiceContent.OASIS_KIND -> "OASIS"
                             else -> if (tile.faceUp) abbreviations.getValue(tile.spice!!) else "?"
                         }
-                        val caravans = assignments.mapIndexedNotNull { i, id ->
-                            if (id != tile.id) return@mapIndexedNotNull null
-                            val c = me.caravans.getOrNull(i)
-                            "C${i + 1}" + if (c?.target == tile.id) ":${c.hoursLeft}h" else ""
-                        }.joinToString(" ")
+                        val ours = markers(myUid, "C", tile.id)
+                        val theirs = markers(oppUid, "T", tile.id)
                         Box(
                             modifier = Modifier.weight(1f).aspectRatio(1f).background(fill).border(2.dp, edge)
                                 .clickable(enabled = enabled) { onTap(tile.id) },
@@ -358,8 +350,11 @@ object SpiceRoadUi : GameUi {
                                 if (tile.faceUp && tile.spice != null) {
                                     Text("${tile.spice!!.price}", style = MaterialTheme.typography.labelMedium)
                                 }
-                                if (caravans.isNotEmpty()) {
-                                    Text(caravans, style = MaterialTheme.typography.labelMedium, color = PixelPalette.primary)
+                                if (ours.isNotEmpty()) {
+                                    Text(ours, style = MaterialTheme.typography.labelMedium, color = PixelPalette.primary)
+                                }
+                                if (theirs.isNotEmpty()) {
+                                    Text(theirs, style = MaterialTheme.typography.labelMedium, color = PixelPalette.danger)
                                 }
                             }
                         }
@@ -377,18 +372,6 @@ object SpiceRoadUi : GameUi {
         ) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = PixelPalette.secondary)
             content()
-        }
-    }
-
-    @Composable
-    private fun SpiceChips(spices: List<Spice>, selected: Spice?, enabled: Boolean, onPick: (Spice) -> Unit) {
-        for (row in spices.chunked(5)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (spice in row) {
-                    Choice(abbreviations.getValue(spice), selected == spice, enabled, Modifier.weight(1f)) { onPick(spice) }
-                }
-                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
         }
     }
 

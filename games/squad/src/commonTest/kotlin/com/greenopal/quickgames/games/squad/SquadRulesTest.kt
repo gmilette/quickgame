@@ -15,9 +15,9 @@ class SquadRulesTest {
     private val a = "a"
     private val b = "b"
 
-    private fun unit(id: Int, owner: String, x: Int, y: Int, facing: Int, kind: String = "TROOPER", ap: Int? = null, health: Int? = null): SquadUnit {
+    private fun unit(id: Int, owner: String, x: Int, y: Int, kind: String = "TROOPER", ap: Int? = null, health: Int? = null): SquadUnit {
         val k = SquadContent.kind(kind)
-        return SquadUnit(id, owner, kind, "U$id", x, y, facing, health ?: k.health, ap ?: k.ap, k.grenades)
+        return SquadUnit(id, owner, kind, "U$id", x, y, health ?: k.health, ap ?: k.ap, k.grenades)
     }
 
     private fun state(mode: String, vararg units: SquadUnit): SquadState =
@@ -32,54 +32,57 @@ class SquadRulesTest {
     private fun move(unit: Int, dir: Int) = Order(unit, OrderType.MOVE, dir = dir)
 
     @Test
-    fun movingCostsApByDirectionTerrainAndTurning() {
-        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, a, 3, 8, 2), unit(9, b, 8, 0, 0))
+    fun movingCostsApByDirectionAndTerrain() {
+        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8), unit(1, a, 3, 8), unit(9, b, 8, 0))
         val preview = SquadRules.preview(
             s, a,
             listOf(
-                move(0, 3),                       // turn 3 steps + diagonal 6 = 9
-                move(0, 2),                       // (2,9) is a wall
-                Order(0, OrderType.FACE, dir = 6), // turn 3 steps from SE to W
-                move(1, 2)                        // onto rubble: 4 + 2
+                move(0, 3), // diagonal: 6
+                move(0, 2), // (2,9) is a wall
+                move(1, 2)  // onto rubble: 4 + 2
             )
         )
         val mover = preview.state.unit(0)!!
         assertEquals(1 to 9, mover.x to mover.y)
-        assertEquals(36 - 9 - 3, mover.ap)
-        assertEquals(6, mover.facing)
+        assertEquals(36 - 6, mover.ap)
         assertEquals(mapOf(1 to "blocked"), preview.failed)
         assertEquals(36 - 6, preview.state.unit(1)!!.ap)
     }
 
     @Test
-    fun visionArcAndWalls() {
-        val grid = Grid(SquadContent.skirmishMap, emptyList())
-        assertFalse(Vision.clear(grid, 0, 1, 3, 1), "walls block sight")
-        assertTrue(Vision.clear(grid, 0, 0, 5, 0), "rubble does not block sight")
-        assertTrue(Vision.inArc(0, 4, 8, 4, 5))
-        assertTrue(Vision.inArc(0, 4, 8, 5, 7), "45 degrees is inside the arc")
-        assertFalse(Vision.inArc(0, 4, 8, 6, 7))
-        assertFalse(Vision.inArc(0, 4, 8, 4, 9), "nothing behind")
+    fun theSergeantsSidearmIsBetterUpCloseAndWorseAtRange() {
+        val grid = Grid(SquadContent.raidMap, emptyList())
+        val sergeant = unit(0, a, 0, 8, kind = "SERGEANT")
+        val trooper = unit(1, a, 0, 8)
+        val near = unit(2, b, 2, 8)
+        val far = unit(3, b, 8, 8)
+        fun snap(shooter: SquadUnit, target: SquadUnit) = SquadRules.hitChance(grid, shooter, target, OrderType.SNAP)
+        assertTrue(snap(sergeant, near) > snap(trooper, near))
+        assertTrue(snap(sergeant, far) < snap(trooper, far))
+        assertEquals(0, SquadRules.hitChance(grid, sergeant, near, OrderType.AUTO), "no auto fire")
+        assertTrue(SquadRules.shotCost(sergeant, OrderType.SNAP)!! < SquadRules.shotCost(trooper, OrderType.SNAP)!!)
     }
 
     @Test
-    fun armourSideDependsOnWhereTheAttackComesFrom() {
-        val target = unit(0, a, 4, 4, 0)
-        assertEquals(0, SquadRules.side(target, 4, 2))
-        assertEquals(0, SquadRules.side(target, 5, 3))
-        assertEquals(1, SquadRules.side(target, 6, 4))
-        assertEquals(2, SquadRules.side(target, 4, 6))
+    fun visionIsAllRoundButWallsBlockIt() {
+        val grid = Grid(SquadContent.skirmishMap, emptyList())
+        assertFalse(Vision.clear(grid, 0, 1, 3, 1), "walls block sight")
+        assertTrue(Vision.clear(grid, 0, 0, 5, 0), "rubble does not block sight")
+        val north = unit(0, a, 8, 0)
+        val south = unit(1, b, 8, 6)
+        assertTrue(Vision.canTarget(grid, north, south))
+        assertTrue(Vision.canTarget(grid, south, north), "sight works both ways")
     }
 
     @Test
     fun viewsHideEnemiesNobodyCanSee() {
-        val hidden = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, b, 8, 8, 0))
+        val hidden = state(SquadContent.SKIRMISH, unit(0, a, 0, 10), unit(1, b, 3, 10))
         val view = SquadRules.view(hidden, a)
         assertEquals(listOf(0), view.units.map { it.id })
         assertEquals(a, view.viewer)
         assertTrue(SquadRules.publicView(hidden).units.isEmpty())
 
-        val seen = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, b, 0, 4, 4))
+        val seen = state(SquadContent.SKIRMISH, unit(0, a, 0, 8), unit(1, b, 0, 4))
         val enemy = SquadRules.view(seen, a).unit(1)
         assertNotNull(enemy)
         assertEquals(0, enemy.ap, "enemy AP is not shown")
@@ -87,41 +90,66 @@ class SquadRulesTest {
 
     @Test
     fun opportunityFireNeedsApLeft() {
-        val watching = state(SquadContent.SKIRMISH, unit(0, a, 8, 6, 0), unit(1, b, 8, 0, 4))
+        val watching = state(SquadContent.SKIRMISH, unit(0, a, 8, 6), unit(1, b, 8, 0))
         val after = play(watching, move(0, 0))
         val shot = after.events.single { it.kind == EventKind.SHOT }
         assertTrue(shot.reaction)
         assertEquals(1, shot.unit)
         assertEquals(after.unit(1)!!.stats.ap, after.unit(1)!!.ap, "watcher's AP is refilled for its own turn")
 
-        val spent = state(SquadContent.SKIRMISH, unit(0, a, 8, 6, 0), unit(1, b, 8, 0, 4, ap = 0))
+        val spent = state(SquadContent.SKIRMISH, unit(0, a, 8, 6), unit(1, b, 8, 0, ap = 0))
         assertTrue(play(spent, move(0, 0)).events.none { it.kind == EventKind.SHOT })
     }
 
     @Test
     fun aUnitHaltsWhenItSpotsANewEnemy() {
-        val s = state(SquadContent.RAID, unit(0, a, 4, 9, 0), unit(1, b, 4, 5, 4, ap = 0))
+        val s = state(SquadContent.RAID, unit(0, a, 4, 9), unit(1, b, 4, 5, ap = 0))
         assertTrue(SquadRules.view(s, a).unit(1) == null)
-        val after = play(s, move(0, 6), move(0, 0), move(0, 0), Order(0, OrderType.FACE, dir = 2))
+        val after = play(s, move(0, 6), move(0, 0), move(0, 0), move(0, 6))
         val mover = after.unit(0)!!
-        assertEquals(3 to 8, mover.x to mover.y, "stopped on the square where the enemy came into view")
+        assertEquals(3 to 8, mover.x to mover.y, "stopped where the enemy came into view; later orders are dropped")
         assertEquals(1, after.events.count { it.kind == EventKind.HALT })
-        assertEquals(0, mover.facing, "orders after the halt are dropped")
         assertTrue(SquadRules.view(after, a).unit(1) != null)
     }
 
     @Test
+    fun aTurnCanBePlayedAnOrderAtATime() {
+        val s = state(SquadContent.RAID, unit(0, a, 4, 9), unit(1, b, 4, 5, ap = 0))
+        fun part(state: SquadState, vararg orders: Order, end: Boolean = false) =
+            SquadRules.play(state, a, SquadTurn(orders.toList(), end = end), SeededRng(1))
+
+        // The walk stops where the enemy comes into view, and the turn stays with the same player.
+        val walked = part(s, move(0, 6), move(0, 0), move(0, 0))
+        assertEquals(s.turn, walked.turn)
+        assertEquals(3 to 8, walked.unit(0)!!.let { it.x to it.y })
+        assertNotNull(SquadRules.view(walked, a).unit(1), "the enemy shows up straight away")
+        assertEquals(0, walked.unit(1)!!.ap, "the opponent's AP is not refilled mid-turn")
+
+        // Now they can shoot it in the same turn.
+        val shot = part(walked, Order(0, OrderType.SNAP, target = 1))
+        assertEquals(s.turn, shot.turn)
+        assertTrue(shot.events.any { it.kind == EventKind.SHOT && !it.reaction && it.unit == 0 })
+        assertTrue(shot.events.any { it.kind == EventKind.HALT }, "earlier events of the turn are kept")
+
+        val ended = part(shot, end = true)
+        assertEquals(s.turn + 1, ended.turn)
+        assertEquals(ended.unit(1)!!.stats.ap, ended.unit(1)!!.ap)
+        assertEquals(listOf("noOrders"), SquadRules.errors(s, a, SquadTurn(emptyList(), end = false)))
+    }
+
+    @Test
     fun ordersThatCannotRunAreSkippedAndTheRestContinue() {
-        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, a, 3, 8, 0), unit(2, b, 8, 0, 0))
+        // The enemy at (3,10) is behind the walls at (2,9) and (2,10).
+        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8), unit(1, a, 3, 7), unit(2, b, 3, 10, ap = 0))
         val after = play(s, move(0, 3), move(0, 2), Order(0, OrderType.SNAP, target = 2), move(1, 0))
         val skips = after.events.filter { it.kind == EventKind.SKIP }.map { it.reason }
         assertEquals(listOf("blocked", "notInView"), skips)
-        assertEquals(3 to 7, after.unit(1)!!.let { it.x to it.y })
+        assertEquals(3 to 6, after.unit(1)!!.let { it.x to it.y })
     }
 
     @Test
     fun grenadesExplodeAtTheEndOfTheTurn() {
-        val s = state(SquadContent.RAID, unit(0, a, 3, 9, 0), unit(1, b, 3, 6, 0, ap = 0))
+        val s = state(SquadContent.RAID, unit(0, a, 3, 9), unit(1, b, 3, 6, ap = 0))
         val after = play(s, Order(0, OrderType.THROW, x = 3, y = 6))
         assertEquals(0, after.unit(0)!!.grenades)
         val kinds = after.events.map { it.kind }
@@ -132,7 +160,7 @@ class SquadRulesTest {
     fun eliminatingTheLastEnemyWinsTheSkirmish() {
         var kills = 0
         for (seed in 1L..20L) {
-            val s = state(SquadContent.SKIRMISH, unit(0, a, 8, 6, 0), unit(1, b, 8, 3, 4, ap = 0, health = 1))
+            val s = state(SquadContent.SKIRMISH, unit(0, a, 8, 6), unit(1, b, 8, 3, ap = 0, health = 1))
             val after = play(s, Order(0, OrderType.AIM, target = 1), seed = seed)
             if (!after.unit(1)!!.alive) {
                 kills += 1
@@ -147,7 +175,7 @@ class SquadRulesTest {
 
     @Test
     fun destroyingTwoCoresWinsTheRaid() {
-        val s = state(SquadContent.RAID, unit(0, a, 3, 1, 0), unit(1, a, 5, 1, 0), unit(2, b, 0, 10, 0, ap = 0))
+        val s = state(SquadContent.RAID, unit(0, a, 3, 1), unit(1, a, 5, 1), unit(2, b, 0, 10, ap = 0))
         val after = play(s, Order(0, OrderType.SABOTAGE, dir = 6), Order(1, OrderType.SABOTAGE, dir = 6))
         assertEquals(2, after.cores.count { it.destroyed })
         assertTrue(after.complete)
@@ -157,7 +185,7 @@ class SquadRulesTest {
 
     @Test
     fun defendersWinTheRaidWhenTimeRunsOut() {
-        val s = state(SquadContent.RAID, unit(0, a, 0, 10, 0), unit(1, b, 4, 3, 4)).copy(turn = 23)
+        val s = state(SquadContent.RAID, unit(0, a, 0, 10), unit(1, b, 4, 3)).copy(turn = 23)
         assertEquals(b, s.activePlayer(), "the last turn belongs to the defender")
         val after = play(s)
         assertTrue(after.complete)
@@ -166,16 +194,16 @@ class SquadRulesTest {
 
     @Test
     fun holdingTheCentreScores() {
-        val s = state(SquadContent.SKIRMISH, unit(0, a, 4, 5, 0), unit(1, b, 8, 0, 4))
+        val s = state(SquadContent.SKIRMISH, unit(0, a, 4, 5), unit(1, b, 8, 0))
         val after = play(s)
         assertEquals(SquadContent.ZONE_POINTS, after.scores[a])
-        val contested = play(state(SquadContent.SKIRMISH, unit(0, a, 4, 5, 0), unit(1, b, 3, 4, 4)))
+        val contested = play(state(SquadContent.SKIRMISH, unit(0, a, 4, 5), unit(1, b, 3, 4)))
         assertEquals(0, contested.scores[a])
     }
 
     @Test
     fun theOpponentNeverSeesHiddenEvents() {
-        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8, 0), unit(1, b, 8, 0, 0))
+        val s = state(SquadContent.SKIRMISH, unit(0, a, 0, 8), unit(1, b, 8, 0))
         val after = play(s, move(0, 0))
         assertTrue(after.events.any { it.kind == EventKind.MOVE })
         val bView = SquadRules.view(after, b)
@@ -186,7 +214,7 @@ class SquadRulesTest {
 
     @Test
     fun routesFindTheCheapestPath() {
-        val s = state(SquadContent.SKIRMISH, unit(0, a, 1, 10, 0), unit(1, b, 8, 0, 4))
+        val s = state(SquadContent.SKIRMISH, unit(0, a, 1, 10), unit(1, b, 8, 0))
         val route = SquadRules.route(s, s.unit(0)!!, 1, 8)
         assertNotNull(route)
         assertEquals(listOf(0, 0), route.dirs)
@@ -203,10 +231,10 @@ class SquadRulesTest {
         val json = SquadDefinition.initialStateJson(config, players, 7)
         val initial = SquadEngine.decode(json)
         assertEquals(SquadContent.RAID, initial.mode)
-        assertEquals(5, initial.remaining[a])
+        assertEquals(4, initial.remaining[a])
         assertEquals(3, initial.remaining[b])
 
-        val wrong = SquadJson.json.encodeToString(SquadTurn(listOf(move(5, 0))))
+        val wrong = SquadJson.json.encodeToString(SquadTurn(listOf(move(4, 0))))
         assertEquals(EngineValidation.Invalid(listOf("notYourUnit")), SquadEngine.validate(json, wrong, a, config))
         assertTrue(SquadEngine.validate(json, "{", a, config) is EngineValidation.Invalid)
 

@@ -2,6 +2,7 @@ package com.greenopal.quickgames.games.spiceroad
 
 import com.greenopal.quickgames.core.engine.EngineResult
 import com.greenopal.quickgames.core.engine.EngineValidation
+import com.greenopal.quickgames.core.engine.GameBot
 import com.greenopal.quickgames.core.engine.GameDefinition
 import com.greenopal.quickgames.core.engine.GameEngine
 import com.greenopal.quickgames.core.model.GameStatus
@@ -60,6 +61,8 @@ object SpiceRoadDefinition : GameDefinition {
 
     override fun variantLabel(variant: String): String = "${hours(variant)} hours"
 
+    override val variantTitle = "Game length"
+
     override fun engine(): GameEngine = SpiceEngine
 
     override fun initialStateJson(configJson: String, players: List<PlayerRef>, seed: Long): String {
@@ -81,4 +84,14 @@ object SpiceRoadDefinition : GameDefinition {
         val hidden = state.copy(tiles = state.tiles.map { if (it.faceUp) it else it.copy(spice = null) })
         return SpiceJson.json.encodeToString(hidden)
     }
+
+    override fun bot(): GameBot = SpicePracticeBot
+}
+
+/** Plays from the public view: [SpiceBot] only looks at face-up tiles. */
+private object SpicePracticeBot : GameBot {
+    private val style = BotStyle("balanced")
+
+    override fun turnJson(viewJson: String, uid: String, configJson: String): String =
+        SpiceJson.json.encodeToString(SpiceBot.turn(SpiceEngine.decode(viewJson), uid, style))
 }

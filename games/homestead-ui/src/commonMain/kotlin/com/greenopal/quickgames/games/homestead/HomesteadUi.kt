@@ -47,7 +47,9 @@ import com.greenopal.quickgames.core.ui.PixelPalette
 /** How many hex sides wide the board area is: 5 for the hexes plus a margin for pieces on the rim. */
 private const val BOARD_SIDES = 5.6f
 private const val HEX_HALF_HEIGHT = 0.866f
-private const val COLLAPSED_LOG_LINES = 3
+
+/** Your own events that pop up mid-turn, since the board doesn't show them. */
+private val followUps = setOf(EventKind.CARD, EventKind.AWARD, EventKind.DISCARD)
 
 private val myColor = Color(0xFF4FC3F7)
 private val rivalColor = Color(0xFFAB47BC)
@@ -72,7 +74,6 @@ object HomesteadUi : GameUi {
         val state = remember(game.stateJson) { HomesteadJson.json.decodeFromString<HomesteadState>(game.stateJson) }
         val me = state.players[myUid] ?: return
         val rivalUid = state.opponentOf(myUid)
-        val rival = state.players.getValue(rivalUid)
         val names = remember(game.players, myUid) {
             game.players.associate { it.uid to if (it.uid == myUid) "You" else it.displayName }
         }
@@ -84,8 +85,9 @@ object HomesteadUi : GameUi {
         var picks by remember(game.round) { mutableStateOf(listOf<String>()) }
         var tradeGive by remember(game.round) { mutableStateOf<String?>(null) }
         var tradeGet by remember(game.round) { mutableStateOf<String?>(null) }
-        var showRivalHand by remember { mutableStateOf(false) }
-        var showLog by remember { mutableStateOf(false) }
+        var logOpen by remember { mutableStateOf(false) }
+        // The turn and event count last shown in the pop-up, so each event pops up once.
+        var seen by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
         fun send(action: Action) {
             submitted = true
@@ -98,6 +100,25 @@ object HomesteadUi : GameUi {
         val pending = state.pending
         val freeRoads = pending?.kind == PendingKind.FREE_ROADS
         val chosenVertex = setupVertex
+
+        // When the turn comes to you (or the game ends), pop up what happened since your last
+        // turn: the rival's moves and your roll. During your turn, pop up card draws, awards and
+        // discards, which you can't see from the board.
+        val finished = game.status != GameStatus.ACTIVE
+        val lastSeen = seen
+        val news = when {
+            state.phase == Phase.SETUP -> emptyList()
+            (game.isMyTurn(myUid) || finished) && lastSeen?.first != state.turn ->
+                if (state.active == myUid) state.lastTurnEvents + state.events else state.events
+            lastSeen?.first == state.turn ->
+                state.events.drop(lastSeen.second).filter { it.uid == myUid && it.kind in followUps }
+            else -> emptyList()
+        }
+        val popupLines = when {
+            news.isNotEmpty() -> news
+            logOpen -> state.lastTurnEvents + state.events
+            else -> emptyList()
+        }
 
         val litVertices = when {
             !canAct -> emptyList()
@@ -119,44 +140,36 @@ object HomesteadUi : GameUi {
                 modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PlayerStrip(
-                    name = rivalName,
-                    color = rivalColor,
-                    state = state,
-                    uid = rivalUid,
-                    detail = if (showRivalHand) handText(rival) else "${rival.total()} cards (tap to see)",
-                    onClick = { showRivalHand = !showRivalHand }
-                )
-                BoardView(
-                    state = state,
-                    myUid = myUid,
-                    litVertices = litVertices,
-                    litEdges = litEdges,
-                    ghostVertex = if (canAct) chosenVertex else null,
-                    onVertex = { vertex ->
-                        when {
-                            setup -> setupVertex = vertex
-                            mode == Mode.SETTLEMENT -> send(Action(ActionType.SETTLEMENT, vertex = vertex))
-                            else -> send(Action(ActionType.CITY, vertex = vertex))
+                ScoreRow(state, myUid, rivalUid, rivalName)
+                Box {
+                    BoardView(
+                        state = state,
+                        myUid = myUid,
+                        litVertices = litVertices,
+                        litEdges = litEdges,
+                        ghostVertex = if (canAct) chosenVertex else null,
+                        onVertex = { vertex ->
+                            when {
+                                setup -> setupVertex = vertex
+                                mode == Mode.SETTLEMENT -> send(Action(ActionType.SETTLEMENT, vertex = vertex))
+                                else -> send(Action(ActionType.CITY, vertex = vertex))
+                            }
+                        },
+                        onEdge = { edge ->
+                            if (setup) {
+                                send(Action(ActionType.SETUP, vertex = chosenVertex, edge = edge))
+                            } else {
+                                send(Action(ActionType.ROAD, edge = edge))
+                            }
                         }
-                    },
-                    onEdge = { edge ->
-                        if (setup) {
-                            send(Action(ActionType.SETUP, vertex = chosenVertex, edge = edge))
-                        } else {
-                            send(Action(ActionType.ROAD, edge = edge))
+                    )
+                    if (popupLines.isNotEmpty()) {
+                        EventPopup(popupLines.map { it.kind to describe(it, names) }, Modifier.matchParentSize()) {
+                            seen = state.turn to state.events.size
+                            logOpen = false
                         }
                     }
-                )
-                EventPanel(state, names, showLog) { showLog = !showLog }
-                PlayerStrip(
-                    name = "You",
-                    color = myColor,
-                    state = state,
-                    uid = myUid,
-                    detail = "Cards left in the deck: ${state.deck.values.sum()}",
-                    onClick = null
-                )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (resource in Res.all) {
                         ResourceChip(resource, me.count(resource).toString(), Modifier.weight(1f))
@@ -168,12 +181,23 @@ object HomesteadUi : GameUi {
                 modifier = Modifier.fillMaxWidth().background(PixelPalette.surface).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val finished = game.status != GameStatus.ACTIVE
-                Text(
-                    text = statusText(game, state, myUid, rivalName, submitted, mode, chosenVertex),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (canAct || finished) PixelPalette.primary else PixelPalette.text
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = statusText(game, state, myUid, rivalName, submitted, mode, chosenVertex),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (canAct || finished) PixelPalette.primary else PixelPalette.text,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.lastTurnEvents.isNotEmpty() || state.events.isNotEmpty()) {
+                        Text(
+                            "LOG",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.border(2.dp, PixelPalette.primary)
+                                .clickable { logOpen = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 when {
                     !canAct -> Unit
                     setup -> if (chosenVertex != null) {
@@ -272,9 +296,6 @@ object HomesteadUi : GameUi {
             else -> "Your turn"
         }
     }
-
-    private fun handText(player: PlayerState): String =
-        Res.all.joinToString("  ") { "${it} ${player.count(it)}" }
 
     // ---- Board ----
 
@@ -385,53 +406,56 @@ object HomesteadUi : GameUi {
 
     // ---- Strips and panels ----
 
+    /** Both scores on one line: you on the left, the rival on the right, first to [Limits.WIN_VP]. */
     @Composable
-    private fun PlayerStrip(name: String, color: Color, state: HomesteadState, uid: String, detail: String, onClick: (() -> Unit)?) {
-        val player = state.players.getValue(uid)
-        val awards = buildList {
-            if (state.longestRoadHolder == uid) add("LONGEST ROAD")
-            if (state.mostRaidersHolder == uid) add("MOST RAIDERS")
-        }
-        Column(
-            Modifier.fillMaxWidth().background(PixelPalette.surface)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(8.dp)
+    private fun ScoreRow(state: HomesteadState, myUid: String, rivalUid: String, rivalName: String) {
+        Row(
+            Modifier.fillMaxWidth().background(PixelPalette.surface).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(12.dp).background(color).border(1.dp, Color.White))
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${Rules.victoryPoints(state, uid)}/${Limits.WIN_VP} VP",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = PixelPalette.secondary
-                )
-                Text("Raiders ${player.raiders}", style = MaterialTheme.typography.bodyMedium)
-            }
-            Text(detail, style = MaterialTheme.typography.bodyMedium)
-            if (awards.isNotEmpty()) {
-                Text(awards.joinToString("  ") { "* $it +${Limits.AWARD_VP}" }, style = MaterialTheme.typography.labelMedium, color = PixelPalette.accent)
-            }
+            Box(Modifier.size(12.dp).background(myColor).border(1.dp, Color.White))
+            Text("You ${Rules.victoryPoints(state, myUid)}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "first to ${Limits.WIN_VP} points",
+                style = MaterialTheme.typography.labelMedium,
+                color = PixelPalette.text.copy(alpha = 0.5f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Text("$rivalName ${Rules.victoryPoints(state, rivalUid)}", style = MaterialTheme.typography.titleMedium)
+            Box(Modifier.size(12.dp).background(rivalColor).border(1.dp, Color.White))
         }
     }
 
+    /** What happened, over the board so your cards stay in view. Dice rolls stand out. Tap to close. */
     @Composable
-    private fun EventPanel(state: HomesteadState, names: Map<String, String>, expanded: Boolean, onToggle: () -> Unit) {
-        val lines = (state.lastTurnEvents + state.events).map { describe(it, names) }
-        if (lines.isEmpty()) return
-        val shown = if (expanded) lines else lines.takeLast(COLLAPSED_LOG_LINES)
-        Column(Modifier.fillMaxWidth().background(PixelPalette.surface).clickable(onClick = onToggle).padding(8.dp)) {
-            for ((index, line) in shown.withIndex()) {
+    private fun EventPopup(lines: List<Pair<String, String>>, modifier: Modifier, onClose: () -> Unit) {
+        Box(
+            modifier.background(Color.Black.copy(alpha = 0.4f)).clickable(onClick = onClose).padding(12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(PixelPalette.background.copy(alpha = 0.95f))
+                    .border(2.dp, PixelPalette.secondary)
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for ((kind, line) in lines) {
+                    val roll = kind == EventKind.ROLL
+                    Text(
+                        line,
+                        style = if (roll) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                        color = if (roll) PixelPalette.secondary else PixelPalette.text
+                    )
+                }
                 Text(
-                    line,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (index == shown.lastIndex) PixelPalette.secondary else PixelPalette.text
-                )
-            }
-            if (lines.size > COLLAPSED_LOG_LINES) {
-                Text(
-                    if (expanded) "tap to show less" else "tap for the whole turn (${lines.size} lines)",
+                    "tap to close",
                     style = MaterialTheme.typography.labelMedium,
-                    color = PixelPalette.text.copy(alpha = 0.5f)
+                    color = PixelPalette.text.copy(alpha = 0.5f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
             }
         }
